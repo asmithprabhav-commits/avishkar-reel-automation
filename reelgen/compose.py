@@ -280,17 +280,19 @@ def final_render(*, video: Path, narration: Path, duration: float, cues: list[Ca
     filters = caption_filters(cues, style, workdir, label, end_card)
     inputs = [str(video), str(narration)]
     graph = [f"[0:v]{','.join(filters) if filters else 'null'}[vc]"]
+    # Narration at a standard social-video loudness (about -16 LUFS, peaks under -1.5 dBTP).
+    graph.append(f"[1:a]loudnorm=I=-16:TP=-1.5:LRA=11,aformat=sample_rates={AUDIO_SR}:channel_layouts=mono[nv]")
     vlabel = "vc"
     idx = 2
     if bed is not None:
         inputs.append(str(bed))
         graph.append(f"[{idx}:a]aformat=sample_rates={AUDIO_SR}:channel_layouts=mono,volume={bed_volume_db}dB,"
                      f"atrim=0:{duration:.3f},afade=t=out:st={max(0.0, duration - 1.0):.3f}:d=1[bed]")
-        graph.append("[1:a][bed]amix=inputs=2:duration=first:normalize=0[am]")
+        graph.append("[nv][bed]amix=inputs=2:duration=first:normalize=0[am]")
         alabel = "am"
         idx += 1
     else:
-        alabel = "1:a"
+        alabel = "nv"
     if logo is not None:
         inputs.append(str(logo))
         graph.append(f"[{idx}:v]scale=200:-1[lg]")
