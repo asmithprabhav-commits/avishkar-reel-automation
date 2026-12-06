@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import array
 import io
 import math
+import os
 import re
 import shutil
 import struct
@@ -86,6 +88,40 @@ def timing_audio(text: str, wps: float = 2.8) -> tuple[bytes, float, list[WordTi
         w.setframerate(SR)
         w.writeframes(bytes(samples))
     return buf.getvalue(), dur, timings
+
+
+
+KOKORO_DIR = Path(os.environ.get("REELGEN_MODELS") or Path(os.environ.get("LOCALAPPDATA") or Path.home()) / "reelgen" / "models")
+KOKORO_MODEL = "kokoro-v1.0.int8.onnx"
+KOKORO_VOICES = "voices-v1.0.bin"
+_KOKORO = None
+
+
+def kokoro_speech(text: str, voice: str = "af_heart", speed: float = 1.0) -> tuple[bytes, float, list[WordTiming]]:
+    """Free local neural voice (Kokoro-82M, Apache-2.0). Runs offline on this PC; no account or key."""
+    global _KOKORO
+    try:
+        from kokoro_onnx import Kokoro  # noqa: PLC0415
+    except ImportError as exc:
+        raise DependencyMissing("The local Kokoro voice needs the 'kokoro-onnx' package.",
+                                hint="pip install -r requirements-voice.txt (inside the venv)") from exc
+    m, v = KOKORO_DIR / KOKORO_MODEL, KOKORO_DIR / KOKORO_VOICES
+    if not (m.exists() and v.exists()):
+        raise DependencyMissing(f"Kokoro model files are missing in {KOKORO_DIR}.",
+                                hint="Download kokoro-v1.0.int8.onnx and voices-v1.0.bin (see README: Local voice).")
+    if _KOKORO is None:
+        _KOKORO = Kokoro(str(m), str(v))
+    lang = "en-gb" if voice[:1] == "b" else "en-us"
+    samples, sr = _KOKORO.create(text, voice=voice, speed=speed, lang=lang)
+    pcm = array.array("h", (int(max(-1.0, min(1.0, float(x))) * 32767) for x in samples))
+    buf = io.BytesIO()
+    with wave.open(buf, "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(int(sr))
+        w.writeframes(pcm.tobytes())
+    dur = len(samples) / float(sr)
+    return buf.getvalue(), dur, proportional_words(text, 0.05, max(0.1, dur - 0.08))
 
 
 SAPI_SCRIPT = Path(__file__).parent / "providers" / "sapi.ps1"

@@ -31,6 +31,20 @@ python -m reelgen serve            # open http://127.0.0.1:8765 (this computer o
 
 Paste your text or pick a `.txt` or `.md` file, choose a mode, and click **Generate preview**. The reel plays in the page. You can accept a notes draft and approve the render there. The UI only makes free previews; live (paid) renders stay on the command line with `--cap-cents`. Jobs created from the UI go in `runs\web\`.
 
+## Local voice (free, offline, commercial use allowed)
+
+Kokoro-82M is an Apache-2.0 neural text-to-speech model. It runs on your PC with no account or API key, and the text never leaves the machine.
+
+```powershell
+python -m pip install -r requirements-voice.txt
+$d = "$env:LOCALAPPDATA\reelgen\models"; New-Item -ItemType Directory -Force $d
+$b = "https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.1"
+Invoke-WebRequest "$b/kokoro-v1.0.int8.onnx" -OutFile "$d\kokoro-v1.0.int8.onnx"
+Invoke-WebRequest "$b/voices-v1.0.bin" -OutFile "$d\voices-v1.0.bin"
+```
+
+Then set `voice = "kokoro"` and `kokoro_voice = "af_heart"` in `reelgen.toml`. Other voices to try: `af_bella`, `af_nicole`, `am_michael`, `am_adam`, `bf_emma`, `bm_george`. Previews and live renders then speak with this voice. None of the voices has an Indian-English accent.
+
 ## Everyday use
 
 ```powershell

@@ -37,7 +37,9 @@ class Providers(BaseModel):
     model_config = ConfigDict(extra="forbid")
     planner: Literal["offline", "claude", "manual"] = "offline"
     image: Literal["offline", "runway"] = "offline"
-    voice: Literal["timing", "sapi", "elevenlabs"] = "timing"
+    voice: Literal["timing", "sapi", "kokoro", "elevenlabs"] = "timing"
+    kokoro_voice: str = "af_heart"  # local Kokoro voice (Apache-2.0), e.g. af_heart, am_michael, bf_emma
+    kokoro_speed: float = 1.0
     motion: Literal["none", "runway"] = "none"
     claude_model: str = "claude-opus-5-5"
     runway_image_model: Literal["gen4_image", "gen4_image_turbo"] = "gen4_image"

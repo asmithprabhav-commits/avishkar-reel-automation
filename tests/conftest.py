@@ -9,6 +9,14 @@ from reelgen.store import Store
 needs_ffmpeg = pytest.mark.skipif(not shutil.which("ffmpeg"), reason="ffmpeg not on PATH")
 
 
+@pytest.fixture(autouse=True)
+def _isolated_config(tmp_path, monkeypatch):
+    """Tests never read the developer's reelgen.toml / .env (no keys, no paid or local-model providers)."""
+    monkeypatch.setenv("REELGEN_CONFIG", str(tmp_path / "no-config.toml"))
+    for k in ("ANTHROPIC_API_KEY", "RUNWAYML_API_SECRET", "ELEVENLABS_API_KEY"):
+        monkeypatch.delenv(k, raising=False)
+
+
 @pytest.fixture
 def store(tmp_path):
     s = Store(tmp_path / "store" / "reelgen.db")

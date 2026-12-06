@@ -151,7 +151,7 @@ class NarrationLine(Strict):
     artifact_digest: str
     duration: float  # measured from the audio file
     words: list[WordTiming]
-    source: Literal["timing_audio", "sapi", "elevenlabs", "imported"]
+    source: Literal["timing_audio", "sapi", "kokoro", "elevenlabs", "imported"]
     alignment: Literal["provider", "proportional"]
 
 

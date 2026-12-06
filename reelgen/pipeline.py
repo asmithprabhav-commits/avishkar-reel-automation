@@ -62,7 +62,14 @@ from .planner import (
 )
 from .store import Store
 from .timeline import build_timeline
-from .voice import proportional_words, sapi_speech, timing_audio, wav_duration, words_from_char_alignment
+from .voice import (
+    kokoro_speech,
+    proportional_words,
+    sapi_speech,
+    timing_audio,
+    wav_duration,
+    words_from_char_alignment,
+)
 
 
 class JobOptions(BaseModel):
@@ -135,10 +142,12 @@ class Pipeline:
             return self._override_providers
         p = self.cfg.providers
         if not live:
-            voice = "sapi" if p.voice == "sapi" else "timing"
+            voice = p.voice if p.voice in ("sapi", "kokoro") else "timing"
+            vlabel = {"sapi": "Windows SAPI (offline)", "kokoro": f"Kokoro {p.kokoro_voice} (local, offline)"}.get(
+                voice, "timing audio (NOT speech)")
             return ProviderSet(planner="offline", voice=voice, labels={
                 "planner": OfflinePlanner.name, "image": "procedural (offline)",
-                "voice": "Windows SAPI (offline)" if voice == "sapi" else "timing audio (NOT speech)", "motion": "puppet animation: bob, blink, mouth flaps on words (offline)"})
+                "voice": vlabel, "motion": "puppet animation: bob, blink, mouth flaps on words (offline)"})
         from .providers.live import ClaudeProvider, ElevenLabsVoice, RunwayImage, RunwayVideo
 
         ps = ProviderSet(planner=p.planner)
@@ -532,8 +541,10 @@ class Pipeline:
     def _voice_key(self, text: str, ps: ProviderSet) -> str:
         v = ps.voice
         name = v.name if hasattr(v, "name") else str(v)
-        return self.arts.key("voice", {"text": text, "voice": name, "voice_id": self.cfg.providers.elevenlabs_voice_id
-                                       if name.startswith("elevenlabs") else None})
+        p = self.cfg.providers
+        voice_id = p.elevenlabs_voice_id if name.startswith("elevenlabs") else (
+            f"{p.kokoro_voice}@{p.kokoro_speed}" if name == "kokoro" else None)
+        return self.arts.key("voice", {"text": text, "voice": name, "voice_id": voice_id})
 
     def _pcm48(self, digest: str) -> tuple[str, float]:
         key = self.arts.key("pcm48", {"src": digest})
@@ -576,12 +587,17 @@ class Pipeline:
             if hit:
                 digest, meta = hit
             else:
-                data, _, _ = timing_audio(ln.text) if ps.voice == "timing" else sapi_speech(ln.text)
+                if ps.voice == "timing":
+                    data = timing_audio(ln.text)[0]
+                elif ps.voice == "kokoro":
+                    data = kokoro_speech(ln.text, self.cfg.providers.kokoro_voice, self.cfg.providers.kokoro_speed)[0]
+                else:
+                    data = sapi_speech(ln.text)[0]
                 digest = self.arts.put_bytes(data, ".wav", "voice-offline")
                 meta = {}
                 self.arts.cache_put(key, digest, "voice-offline", meta)
             d48, dur = self._pcm48(digest)
-            src_name = "timing_audio" if ps.voice == "timing" else "sapi"
+            src_name = {"timing": "timing_audio", "kokoro": "kokoro"}.get(ps.voice, "sapi")
             words = (timing_audio(ln.text)[2] if ps.voice == "timing" else proportional_words(ln.text, 0.05, dur - 0.1))
             out[ln.id] = NarrationLine(line_id=ln.id, artifact_digest=d48, duration=round(dur, 3), words=words,
                                        source=src_name, alignment="proportional")
@@ -760,7 +776,7 @@ class Pipeline:
                                    tl.duration, narr_wav)
         label = None
         if not live:
-            label = "PREVIEW · offline art + " + ("timing audio (not speech)" if ps.voice == "timing" else "offline voice")
+            label = "PREVIEW · offline art + " + {"timing": "timing audio (not speech)", "kokoro": "local voice"}.get(ps.voice, "offline voice")
             if rev.status == "draft":
                 label += f" · DRAFT r{rev.revision}"
         elif ps.test_fakes:
