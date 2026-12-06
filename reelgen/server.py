@@ -22,6 +22,7 @@ from .pipeline import JobOptions, Pipeline
 from .store import Store
 
 RENDER_LOCK = threading.Lock()
+VOICES = {"af_heart", "af_bella", "af_nicole", "am_michael", "am_adam", "bf_emma", "bm_george"}
 MEDIA = {"reel.mp4", "reel.srt", "contact_sheet.png", "manifest.json"}
 
 PAGE = """<!doctype html><html><head><meta charset="utf-8"><title>Avishkar reel generator</title>
@@ -39,8 +40,13 @@ a{color:#a99bff}
 <textarea id="text" placeholder="Paste the words for this reel..."></textarea>
 <div class="row"><input type="file" id="file" accept=".txt,.md">
 <label>Mode <select id="mode"><option value="script">script (exact words)</option><option value="notes">notes (draft from points)</option></select></label>
+<label>Voice <select id="voice">
+<option value="af_heart">Heart (female, US)</option><option value="af_bella">Bella (female, US)</option>
+<option value="af_nicole">Nicole (female, US, soft)</option><option value="am_michael">Michael (male, US)</option>
+<option value="am_adam">Adam (male, US)</option><option value="bf_emma">Emma (female, UK)</option>
+<option value="bm_george">George (male, UK)</option><option value="none">No voice (timing tones)</option></select></label>
 <label>Target s <input id="target" type="number" min="1" step="1" style="width:70px" placeholder="auto"></label></div>
-<div class="row"><button id="go">Generate preview</button><span class="muted">Free: offline art + timing audio. Live renders: use the CLI with --cap-cents.</span></div>
+<div class="row"><button id="go">Generate preview</button><span class="muted">Free and offline: local art + local voice. Live renders: use the CLI with --cap-cents.</span></div>
 <div id="msg"></div><div id="draft"></div>
 <h1 style="margin-top:24px">Jobs</h1><div id="jobs" class="muted"></div>
 </section><aside><video id="vid" controls playsinline></video>
@@ -56,7 +62,7 @@ $('accept').disabled=j.status==='accepted';$('approve').disabled=!j.video;
 if(j.video){$('vid').src=j.video+'?t='+Date.now();$('links').innerHTML=`<a href="${j.video}" download>reel.mp4</a> · <a href="${j.srt}">reel.srt</a> · <a href="${j.sheet}" target=_blank>contact sheet</a> · ${j.duration}s`;}}
 function esc(s){return s.replace(/[&<>]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]))}
 $('go').onclick=async()=>{$('go').disabled=true;$('msg').textContent='Rendering preview (about 10-30 s)...';
-try{const t=$('target').value;show(await api('/api/generate',{text:$('text').value,mode:$('mode').value,target_seconds:t?Number(t):null}));$('msg').textContent='';}
+try{const t=$('target').value;show(await api('/api/generate',{text:$('text').value,mode:$('mode').value,voice:$('voice').value,target_seconds:t?Number(t):null}));$('msg').textContent='';}
 catch(e){$('msg').textContent=(e.error||'Failed')+(e.hint?'\\n'+e.hint:'');}finally{$('go').disabled=false;jobs();}};
 $('accept').onclick=async()=>{try{show(await api('/api/accept',{job}));$('msg').textContent='Draft accepted.'}catch(e){$('msg').textContent=e.error+(e.hint?'\\n'+e.hint:'')}};
 $('approve').onclick=async()=>{try{const r=await api('/api/approve',{job});$('msg').textContent='Approved render '+r.render_digest.slice(0,12)}catch(e){$('msg').textContent=e.error+(e.hint?'\\n'+e.hint:'')}};
@@ -70,8 +76,15 @@ class App:
     def __init__(self, store_path: str | None, config_path: str | None, runs_dir: Path):
         self.store_path, self.config_path, self.runs = store_path, config_path, runs_dir
 
-    def pipe(self) -> Pipeline:
-        return Pipeline(Store(self.store_path), load_config(self.config_path))
+    def pipe(self, voice: str | None = None) -> Pipeline:
+        cfg = load_config(self.config_path)
+        if voice == "none":
+            cfg.providers.voice = "timing"
+        elif voice:
+            if voice not in VOICES:
+                raise ReelgenError(f"Unknown voice '{voice}'.")
+            cfg.providers.voice, cfg.providers.kokoro_voice = "kokoro", voice
+        return Pipeline(Store(self.store_path), cfg)
 
     def job_view(self, pipe: Pipeline, job_id: str) -> dict:
         job = pipe.job(job_id)
@@ -202,7 +215,7 @@ def make_handler(app: App, port: int):
             self.wfile.write(chunk)
 
         def _post(self, path: str, body: dict):
-            pipe = app.pipe()
+            pipe = app.pipe(body.get("voice") if path == "/api/generate" else None)
             if path == "/api/generate":
                 src = load_source(text=body.get("text"), content_file=None, mode=body.get("mode") or "script")
                 opts = JobOptions(target_seconds=body.get("target_seconds"))
