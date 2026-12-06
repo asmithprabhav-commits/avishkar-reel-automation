@@ -44,15 +44,31 @@ def run_doctor(cfg: Config, store_path: Path | None = None) -> tuple[bool, list[
     p = cfg.providers
     for k in SECRET_KEYS:
         add(True if secret(k) else None, f"secret {k}", "set" if secret(k) else "not set")
-    live = {
-        "planner": (p.planner, p.planner != "claude" or bool(secret("ANTHROPIC_API_KEY")) or anth),
-        "image": (p.image, p.image != "runway" or bool(secret("RUNWAYML_API_SECRET"))),
-        "voice": (p.voice, p.voice != "elevenlabs" or (bool(secret("ELEVENLABS_API_KEY")) and bool(p.elevenlabs_voice_id))),
-        "motion": (p.motion, p.motion != "runway" or bool(secret("RUNWAYML_API_SECRET"))),
-    }
-    for stage, (name, ok) in live.items():
-        note = "offline/free" if name in ("offline", "timing", "sapi", "none") else ("configured, UNTESTED live" if ok else "UNCONFIGURED")
-        add(True if ok else False, f"live {stage} adapter", f"{name}: {note}")
+    ant_profile = (Path.home() / ".config" / "anthropic").exists()
+    needs: dict[str, list[str]] = {"planner": [], "image": [], "voice": [], "motion": []}
+    if p.planner == "claude":
+        if not anth:
+            needs["planner"].append("pip install -r requirements-live.txt")
+        if not (secret("ANTHROPIC_API_KEY") or ant_profile):
+            needs["planner"].append("ANTHROPIC_API_KEY in .env (or `ant auth login`)")
+    for stage, chosen in (("image", p.image), ("motion", p.motion)):
+        if chosen == "runway" and not secret("RUNWAYML_API_SECRET"):
+            needs[stage].append("RUNWAYML_API_SECRET in .env")
+    if p.voice == "elevenlabs":
+        if not secret("ELEVENLABS_API_KEY"):
+            needs["voice"].append("ELEVENLABS_API_KEY in .env")
+        if not p.elevenlabs_voice_id:
+            needs["voice"].append("providers.elevenlabs_voice_id in reelgen.toml")
+        if cfg.prices.elevenlabs_cents_per_1k_chars is None:
+            needs["voice"].append("prices.elevenlabs_cents_per_1k_chars in reelgen.toml")
+    chosen_names = {"planner": p.planner, "image": p.image, "voice": p.voice, "motion": p.motion}
+    for stage, name in chosen_names.items():
+        if name in ("offline", "timing", "sapi", "none", "manual"):
+            add(True, f"live {stage} adapter", f"{name}: offline/free")
+        elif needs[stage]:
+            add(False, f"live {stage} adapter", f"{name}: UNCONFIGURED - needs " + "; ".join(needs[stage]))
+        else:
+            add(True, f"live {stage} adapter", f"{name}: configured, UNTESTED live")
     add(True, "spend cap", f"job_cap_cents={cfg.budget.job_cap_cents} (0 = all paid stages disabled)")
     ok = all(r[0] != "FAIL" for r in rows if not r[1].startswith("live "))
     return ok, rows
