@@ -87,8 +87,33 @@ class App:
         return v
 
 
-def make_handler(app: App):
+MAX_BODY = 1_000_000
+
+
+def make_handler(app: App, port: int):
+    allowed_hosts = {f"127.0.0.1:{port}", f"localhost:{port}"}
+    allowed_origins = {f"http://{h}" for h in allowed_hosts}
+
     class H(BaseHTTPRequestHandler):
+        def end_headers(self):
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("X-Frame-Options", "DENY")
+            self.send_header("Referrer-Policy", "no-referrer")
+            self.send_header("Cache-Control", "no-store")
+            super().end_headers()
+
+        def _trusted(self, post: bool) -> bool:
+            """Block DNS rebinding (Host check) and cross-site requests from other web pages (Origin/content type)."""
+            if self.headers.get("Host", "") not in allowed_hosts:
+                return False
+            if not post:
+                return True
+            origin = self.headers.get("Origin")
+            if origin is not None and origin not in allowed_origins:
+                return False
+            ctype = (self.headers.get("Content-Type") or "").split(";")[0].strip().lower()
+            return ctype == "application/json"  # forces a CORS preflight, which this server never approves
+
         def log_message(self, fmt, *args):  # quiet; no content in logs
             pass
 
@@ -102,10 +127,14 @@ def make_handler(app: App):
 
         def _body(self) -> dict:
             n = int(self.headers.get("Content-Length") or 0)
+            if n > MAX_BODY:
+                raise ReelgenError("Request too large.")
             return json.loads(self.rfile.read(n) or b"{}")
 
         def do_GET(self):  # noqa: N802
             path = unquote(urlparse(self.path).path)
+            if not self._trusted(post=False):
+                return self._json(403, {"error": "forbidden"})
             if path == "/":
                 b = PAGE.encode("utf-8")
                 self.send_response(200)
@@ -118,6 +147,8 @@ def make_handler(app: App):
 
         def do_POST(self):  # noqa: N802
             path = urlparse(self.path).path
+            if not self._trusted(post=True):
+                return self._json(403, {"error": "forbidden: requests must come from the local page"})
             self._guard(lambda: self._post(path, self._body()))
 
         def _guard(self, fn):
@@ -195,7 +226,7 @@ def make_handler(app: App):
 def serve(port: int, store_path: str | None, config_path: str | None, runs_dir: str) -> None:
     runs = Path(runs_dir)
     runs.mkdir(parents=True, exist_ok=True)
-    srv = ThreadingHTTPServer(("127.0.0.1", port), make_handler(App(store_path, config_path, runs)))
+    srv = ThreadingHTTPServer(("127.0.0.1", port), make_handler(App(store_path, config_path, runs), port))
     print(f"Reel generator UI: http://127.0.0.1:{port}  (local only; Ctrl+C to stop)", flush=True)
     try:
         srv.serve_forever()

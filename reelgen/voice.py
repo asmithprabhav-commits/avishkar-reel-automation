@@ -94,6 +94,11 @@ def timing_audio(text: str, wps: float = 2.8) -> tuple[bytes, float, list[WordTi
 KOKORO_DIR = Path(os.environ.get("REELGEN_MODELS") or Path(os.environ.get("LOCALAPPDATA") or Path.home()) / "reelgen" / "models")
 KOKORO_MODEL = "kokoro-v1.0.int8.onnx"
 KOKORO_VOICES = "voices-v1.0.bin"
+# SHA-256 of the files from github.com/thewh1teagle/kokoro-onnx release model-files-v1.1 (pinned 2026-12-06).
+KOKORO_SHA256 = {
+    KOKORO_MODEL: "ae315a79b623f244700e4afb9246c46a26066782e049ba174bf3ba433970ee9c",
+    KOKORO_VOICES: "bca610b8308e8d99f32e6fe4197e7ec01679264efed0cac9140fe9c29f1fbf7d",
+}
 _KOKORO = None
 
 
@@ -110,6 +115,12 @@ def kokoro_speech(text: str, voice: str = "af_heart", speed: float = 1.0) -> tup
         raise DependencyMissing(f"Kokoro model files are missing in {KOKORO_DIR}.",
                                 hint="Download kokoro-v1.0.int8.onnx and voices-v1.0.bin (see README: Local voice).")
     if _KOKORO is None:
+        from .artifacts import sha256_file  # noqa: PLC0415
+
+        for f in (m, v):
+            if sha256_file(f) != KOKORO_SHA256[f.name]:
+                raise DependencyMissing(f"{f.name} does not match its pinned SHA-256; refusing to load it.",
+                                        hint="Delete it and download it again from the official release (README: Local voice).")
         _KOKORO = Kokoro(str(m), str(v))
     lang = "en-gb" if voice[:1] == "b" else "en-us"
     samples, sr = _KOKORO.create(text, voice=voice, speed=speed, lang=lang)
