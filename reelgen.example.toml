@@ -1,0 +1,26 @@
+# Copy to reelgen.toml (git-ignored) and edit. Secrets go in .env, never here.
+
+[providers]
+planner = "offline"     # offline | claude | manual
+image   = "offline"     # offline | runway
+voice   = "timing"      # timing (CI tones) | sapi (free Windows voice) | elevenlabs
+motion  = "none"        # none | runway
+claude_model = "claude-opus-5-5"
+runway_image_model = "gen4_image"
+runway_video_model = "gen4_turbo"
+# elevenlabs_voice_id = "your-project-voice-id"
+max_takes_per_shot = 2
+
+[prices]                # integer US cents; unset = unknown = that paid stage is refused
+runway_gen4_turbo_cents_per_second = 5   # Runway pricing page, checked 2026-12-06
+runway_gen4_image_1080_cents = 8
+runway_gen4_image_720_cents = 5
+# elevenlabs_cents_per_1k_chars = 30     # set from YOUR plan before enabling ElevenLabs
+# claude_max_cents_per_call = 35         # optional ceiling; default derives from $4/$20 per MTok
+
+[budget]
+job_cap_cents = 0       # 0 disables all paid stages; pass --cap-cents N per job instead
+shot_cap_cents = 60
+
+[style]
+brand_name = "Avishkar"

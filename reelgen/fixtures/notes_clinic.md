@@ -1,0 +1,3 @@
+- Dr. Meera Rao joins the Pune clinic on 14 March
+- first consultation is 30% off for new clients
+- appointments run Monday to Saturday, 10 am to 6 pm

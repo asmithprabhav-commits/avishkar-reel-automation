@@ -1,0 +1,107 @@
+# Avishkar reel generator (`reelgen`)
+
+Paste the words for a reel (or point at a UTF-8 `.txt`/`.md` file) and get a vertical 1080×1920 MP4 with burned-in captions, a matching SRT, and a manifest. The content decides the story: the characters, props, settings, number of scenes and length all come from what you submit. Design: [docs/Avishkar_Reel_Automation_HLD.md](docs/Avishkar_Reel_Automation_HLD.md).
+
+* **Script mode (default):** your exact words and order are kept, including names, figures and any CTA. No intro or outro is added.
+* **Notes mode:** the tool drafts narration from your bullet points, shows which point each line came from, and waits for you to edit or accept it.
+* **Preview (free):** offline procedural art plus timing audio (soft tones, not speech) or the free Windows voice. Every preview is labelled in the picture and in its manifest.
+* **Live (paid):** Claude plans the scenes, Runway generates the art and motion, and ElevenLabs reads the narration. Live renders only run within a spend cap you authorise.
+
+## Setup (Windows 11, PowerShell)
+
+```powershell
+winget install Python.Python.3.12
+winget install Gyan.FFmpeg            # open a NEW terminal afterwards so PATH refreshes
+git clone https://github.com/asmithprabhav-commits/avishkar-reel-automation.git
+cd avishkar-reel-automation
+py -3.12 -m venv .venv
+.\.venv\Scripts\Activate.ps1
+python -m pip install -r requirements-dev.txt -r requirements-live.txt
+python -m pip install --no-deps -e .
+python -m reelgen doctor
+```
+
+Exact versions of every package, including transitive ones, are listed in `requirements.lock`. The job store defaults to `%LOCALAPPDATA%\reelgen\reelgen.db`, which is on a local disk. Do not move it into OneDrive. You can override the location with `--store` or `REELGEN_STORE`.
+
+## Everyday use
+
+```powershell
+# Paste a script (the default mode) and render a free preview
+python -m reelgen generate --text "A new inquiry arrives. The client confirms." --mode script --preview --out runs/inquiry
+
+# Use a content file (paths with spaces are fine when quoted)
+python -m reelgen generate --content-file "my-content.txt" --mode notes --preview --out runs/notes
+
+# Notes mode: view the draft, edit it, then accept it
+python -m reelgen draft show runs/notes
+python -m reelgen draft edit runs/notes --lines-file edited.txt     # each line: [S1,S2] Spoken sentence.
+python -m reelgen draft accept runs/notes --revision 2
+
+# Optional: a target length. If the words cannot fit, nothing is cut; you get an estimate and two choices.
+python -m reelgen generate --text "..." --target-seconds 20 --out runs/short
+```
+
+Outputs go to `<out>\preview\` (or `<out>\live\`): `reel.mp4`, `reel.srt`, `manifest.json` and `contact_sheet.png`. The draft table is in `<out>\draft.md`. Anywhere a job ID is expected, you can give the job ID, a unique prefix of it, or its `--out` folder.
+
+## From preview to a live render of the same revision
+
+You don't retype anything. The job remembers its accepted revision.
+
+```powershell
+Copy-Item reelgen.example.toml reelgen.toml    # set providers: claude / runway / elevenlabs (+ voice id, prices)
+Copy-Item .env.example .env                    # add ANTHROPIC_API_KEY, RUNWAYML_API_SECRET, ELEVENLABS_API_KEY
+python -m reelgen doctor                       # shows each live adapter as configured or UNCONFIGURED
+python -m reelgen estimate runs/inquiry --live                     # dry run: no vendor calls
+python -m reelgen render runs/inquiry --live --revision 1 --cap-cents 300
+python -m reelgen review --checklist
+python -m reelgen review runs/inquiry --approve --reviewer Asmith
+python -m reelgen export runs/inquiry --to exports/inquiry
+```
+
+`--cap-cents` is the most the job may spend, in US cents. Every paid call reserves its maximum price first, and the reservation counts against the cap until the call settles. Prices that aren't configured are refused, not guessed.
+
+## Revisions, reviews and spend
+
+| Command | What it does |
+| --- | --- |
+| `revise caption JOB --cue 3 --text "new\nwrap"` | Changes caption wrapping (the words must match the narration). Only the final composite is re-rendered. |
+| `revise caption-style JOB --font-size 72 --y 0.68` | Changes caption layout. Clips and voice are reused. |
+| `revise keyframe JOB --scene SC2 --image art.png` | Supplies your own art for one scene. Only that scene's motion is regenerated. |
+| `revise scene JOB --scene SC2 --regenerate` or `--clip c.mp4 --license "..."` | Generates a new motion take for one scene, or swaps in a licensed clip. |
+| `review JOB --approve/--reject --reviewer NAME` | Records your decision against the exact bytes of the current render. Any later edit revokes it. |
+| `export JOB --to DIR` | Copies the render out. Refused unless the current render is approved. |
+| `spend [JOB]` | Shows estimated, reserved, held (ambiguous) and settled amounts separately. |
+| `reconcile JOB --attempt A --task-id/--charged-cents/--not-charged/--authorize-replacement` | Resolves a call that may have been charged but never returned a task ID. |
+| `inspect [JOB] [--all]` | Shows revisions, renders, approvals, attempts and overrides. |
+
+Optional overrides on `generate`: `--keyframe SC1=art.png`, `--clip SC1=c.mp4 --clip-license`, `--narration-wav v.wav [--narration-srt lines.srt]`, `--bed-audio m.mp3 --bed-license`, `--logo logo.png`, `--cta "..."`, `--end-card`, `--plan-file plan.json`.
+
+## Demo and tests (offline, no charges)
+
+```powershell
+python -m reelgen demo --out runs/demo          # canonical 30.000 s skincare fixture + spend_report.json (0 charges)
+ruff check reelgen tests
+python -m pytest -q -o pythonpath=tests         # contracts + Pass A renders + Pass B paid-protocol fakes
+```
+
+CI (`.github/workflows/ci.yml`, check name `ci / test`) runs the same steps with read-only permissions and no secrets.
+
+## Team workflow
+
+```powershell
+git checkout main; git pull
+git checkout -b feat/<topic>
+# ...change, then run ruff, pytest and the demo...
+git push -u origin feat/<topic>
+gh pr create --fill          # one teammate's review is required before merge
+```
+
+| Owner | Branch | First task |
+| --- | --- | --- |
+| Asmith | `feat/job-pipeline` | Run one live proof under a $0.50 motion cap. Decide on branch protection (needs GitHub Pro for private repos). |
+| Utkarsh (`utkraa9`) | `feat/character-motion` | Run `providers/live.py` RunwayImage/RunwayVideo against one approved keyframe. Check the face, prop contact and crop. |
+| Srijan (`Srijan779`) | `feat/audio-render` | Connect ElevenLabs with timestamps and the project voice. Check caption timing on a phone with sound and again muted. |
+
+## Licences
+
+The caption font is Lilita One (SIL Open Font License 1.1). The licence is in `reelgen/assets/fonts/LilitaOne-OFL.txt`. Fixture copy is original synthetic text. Reference reels, downloaded media and paid renders are git-ignored and must not be committed.

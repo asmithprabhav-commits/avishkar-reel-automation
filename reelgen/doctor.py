@@ -1,0 +1,58 @@
+"""Environment checks with actionable messages."""
+
+from __future__ import annotations
+
+import importlib.util
+import shutil
+import sys
+from pathlib import Path
+
+from .config import SECRET_KEYS, Config, secret
+from .store import default_store_path
+
+
+def run_doctor(cfg: Config, store_path: Path | None = None) -> tuple[bool, list[tuple[str, str, str]]]:
+    rows: list[tuple[str, str, str]] = []  # (status, check, detail)
+
+    def add(ok: bool | None, name: str, detail: str) -> None:
+        rows.append(("OK" if ok else ("WARN" if ok is None else "FAIL"), name, detail))
+
+    v = sys.version_info
+    add(v >= (3, 12), "Python", f"{sys.version.split()[0]} at {sys.executable}" + ("" if v[:2] == (3, 12) else " (3.12 preferred)"))
+    add(sys.prefix != sys.base_prefix or None, "Virtual env", sys.prefix if sys.prefix != sys.base_prefix else "not in a venv (use .venv)")
+    for mod in ("pydantic", "PIL"):
+        add(importlib.util.find_spec(mod) is not None, f"package {mod}", "installed" if importlib.util.find_spec(mod) else "pip install -r requirements.txt")
+    anth = importlib.util.find_spec("anthropic") is not None
+    add(anth or None, "package anthropic (live planner)", "installed" if anth else "optional: pip install -r requirements-live.txt")
+    for exe in ("ffmpeg", "ffprobe"):
+        p = shutil.which(exe)
+        add(p is not None, exe, p or "missing: winget install Gyan.FFmpeg, then open a new terminal")
+    if shutil.which("ffmpeg"):
+        from .compose import ffmpeg_caps, font_path
+
+        caps = ffmpeg_caps()
+        add(caps["drawtext"], "ffmpeg drawtext", caps["version"][:80] if caps["drawtext"] else "this build lacks drawtext (needs libfreetype)")
+        try:
+            f, desc = font_path()
+            add(True, "caption font", desc)
+        except Exception as exc:  # noqa: BLE001
+            add(False, "caption font", str(exc))
+    sp = store_path or default_store_path()
+    synced = any(s in str(sp).lower() for s in ("onedrive", "dropbox", "google drive", "icloud"))
+    add(not synced or None, "job store", f"{sp}" + (" (inside a synced folder: move it to a local disk)" if synced else ""))
+    add(True, "config", cfg.source_path or "no reelgen.toml (defaults: offline providers, paid stages disabled)")
+    p = cfg.providers
+    for k in SECRET_KEYS:
+        add(True if secret(k) else None, f"secret {k}", "set" if secret(k) else "not set")
+    live = {
+        "planner": (p.planner, p.planner != "claude" or bool(secret("ANTHROPIC_API_KEY")) or anth),
+        "image": (p.image, p.image != "runway" or bool(secret("RUNWAYML_API_SECRET"))),
+        "voice": (p.voice, p.voice != "elevenlabs" or (bool(secret("ELEVENLABS_API_KEY")) and bool(p.elevenlabs_voice_id))),
+        "motion": (p.motion, p.motion != "runway" or bool(secret("RUNWAYML_API_SECRET"))),
+    }
+    for stage, (name, ok) in live.items():
+        note = "offline/free" if name in ("offline", "timing", "sapi", "none") else ("configured, UNTESTED live" if ok else "UNCONFIGURED")
+        add(True if ok else False, f"live {stage} adapter", f"{name}: {note}")
+    add(True, "spend cap", f"job_cap_cents={cfg.budget.job_cap_cents} (0 = all paid stages disabled)")
+    ok = all(r[0] != "FAIL" for r in rows if not r[1].startswith("live "))
+    return ok, rows

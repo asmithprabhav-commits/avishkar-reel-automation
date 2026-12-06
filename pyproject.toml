@@ -1,0 +1,45 @@
+[build-system]
+requires = ["setuptools>=69", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "reelgen"
+version = "0.1.0"
+description = "Avishkar content-to-reel generator: pasted text or a UTF-8 file in, a reviewable vertical MP4 + SRT out."
+readme = "README.md"
+requires-python = ">=3.12"
+license = "LicenseRef-Proprietary"
+license-files = ["reelgen/assets/fonts/LilitaOne-OFL.txt"]
+dependencies = [
+  "pydantic==2.14.4",
+  "pillow==13.0.0",
+]
+
+[project.optional-dependencies]
+# Live adapters. Only the Claude planner needs a third-party SDK; Runway and
+# ElevenLabs are called over HTTPS with the standard library.
+live = ["anthropic==2.17.0"]
+dev = ["pytest==9.2.0", "ruff==0.17.6"]
+
+[project.scripts]
+reelgen = "reelgen.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["reelgen*"]
+
+[tool.setuptools.package-data]
+reelgen = ["assets/fonts/*", "fixtures/*", "providers/*.ps1"]
+
+[tool.ruff]
+line-length = 110
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP"]
+ignore = ["E501"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+markers = [
+  "e2e: renders real MP4s with ffmpeg (slower)",
+]

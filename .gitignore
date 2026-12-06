@@ -1,0 +1,44 @@
+# Secrets and local configuration
+.env
+.env.*
+!.env.example
+reelgen.toml
+
+# Python / tooling
+.venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+.pytest_cache/
+.ruff_cache/
+
+# Job store, renders, downloaded and paid media, provider logs
+.reelgen/
+runs/
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
+*.log
+provider-logs/
+
+# Private reference reels and any downloaded or paid media outside fixtures
+reference/
+private/
+*.mp4
+*.mov
+*.webm
+*.wav
+*.mp3
+*.m4a
+*.srt
+!tests/data/**
+
+# OS / editor
+Thumbs.db
+desktop.ini
+.DS_Store
+.vscode/
+.idea/

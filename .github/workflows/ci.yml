@@ -1,0 +1,31 @@
+name: ci
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  test:
+    name: test
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    # No secrets: every job here uses offline providers or counted fakes. No paid API calls.
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: sudo apt-get update && sudo apt-get install -y ffmpeg
+      - run: python -m pip install -r requirements-dev.txt -r requirements-live.txt && python -m pip install --no-deps -e .
+      - run: ruff check reelgen tests
+      - run: python -m pytest -q -o pythonpath=tests
+      - run: python -m reelgen --store "$RUNNER_TEMP/reelgen.db" demo --out runs/demo
+      - uses: actions/upload-artifact@v4
+        with:
+          name: demo-preview
+          path: |
+            runs/demo/preview/reel.srt
+            runs/demo/preview/manifest.json
+            runs/demo/preview/contact_sheet.png
+            runs/demo/spend_report.json
