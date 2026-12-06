@@ -138,7 +138,7 @@ class Pipeline:
             voice = "sapi" if p.voice == "sapi" else "timing"
             return ProviderSet(planner="offline", voice=voice, labels={
                 "planner": OfflinePlanner.name, "image": "procedural (offline)",
-                "voice": "Windows SAPI (offline)" if voice == "sapi" else "timing audio (NOT speech)", "motion": "still drift (offline)"})
+                "voice": "Windows SAPI (offline)" if voice == "sapi" else "timing audio (NOT speech)", "motion": "puppet animation: bob, blink, mouth flaps on words (offline)"})
         from .providers.live import ClaudeProvider, ElevenLabsVoice, RunwayImage, RunwayVideo
 
         ps = ProviderSet(planner=p.planner)
@@ -622,6 +622,7 @@ class Pipeline:
     def _keyframes(self, job, plan: ScenePlan, ps: ProviderSet, runner: PaidRunner) -> dict[str, tuple[str, str]]:
         """scene_id -> (digest, source)."""
         supplied = self.store.overrides(job["id"], "keyframe")
+        self._layers: dict[str, dict] = {}
         chars = {c.id: c for c in plan.characters}
         out: dict[str, tuple[str, str]] = {}
         sheets: dict[str, str] = {}
@@ -642,6 +643,7 @@ class Pipeline:
                 deps = {"v": "proc-1", "scene": sc.model_dump(mode="json", exclude={"id", "target_seconds"}),
                         "chars": [chars[c].model_dump(mode="json") for c in sc.character_ids if c in chars]}
                 key = self.arts.key("keyframe", deps)
+                self._layers[sc.id] = self._scene_layers(sc, chars, deps, key)
                 hit = self.arts.cache_get(key)
                 if hit:
                     out[sc.id] = (hit[0], "procedural")
@@ -669,6 +671,18 @@ class Pipeline:
             d, _ = runner.run(stage="image", scope=f"scene:{sc.id}", key=key, provider=ps.image, request=req, kind="keyframe")
             out[sc.id] = (d, "generated")
         return out
+
+    def _scene_layers(self, sc, chars, deps, seed) -> dict:
+        lkey = self.arts.key("layers", {**deps, "v": "layers-1"})
+        hit = self.arts.cache_get(lkey)
+        if hit:
+            return json.loads(self.arts.require(hit[0]).read_text(encoding="utf-8"))
+        lay = art.render_scene_layers(sc, chars, seed=seed)
+        layers = {"bg": self.arts.put_bytes(lay["bg"], ".png", "layer-bg"),
+                  "chars": [[self.arts.put_bytes(p, ".png", "layer-pose") for p in poses] for poses in lay["chars"]]}
+        d = self.arts.put_bytes(json.dumps(layers).encode("utf-8"), ".json", "layers")
+        self.arts.cache_put(lkey, d, "layers")
+        return layers
 
     # ---------------------------------------------------------------- motion
     def _motion(self, job, plan: ScenePlan, tl: Timeline, keyframes, ps: ProviderSet, runner: PaidRunner) -> dict[str, tuple[str, str]]:
@@ -721,6 +735,17 @@ class Pipeline:
                 shot.clip_digest, shot.clip_source = cd, clips[sc.id][1]  # type: ignore[assignment]
                 deps = {"v": 1, "clip": cd, "d": shot.duration}
                 seg_paths.append(self._cached_segment(deps, partial(compose.clip_segment, self.arts.require(cd), shot.duration)))
+            elif keyframes[sc.id][1] == "procedural" and sc.id in getattr(self, "_layers", {}):
+                lay = self._layers[sc.id]
+                words = []
+                for lid in shot.line_ids:
+                    base = tl.line_starts[lid] - shot.start
+                    words += [(base + w.start, base + w.end) for w in narr[lid].words]
+                talk = compose.mouth_flaps(words)
+                deps = {"v": 2, "anim": lay, "d": shot.duration, "talk": [round(x, 3) for ab in talk for x in ab], "seed": i}
+                bgp = self.arts.require(lay["bg"])
+                poses = [[self.arts.require(d) for d in ps_] for ps_ in lay["chars"]]
+                seg_paths.append(self._cached_segment(deps, partial(_anim, bgp, poses, shot.duration, talk, i)))
             else:
                 kd = keyframes[sc.id][0]
                 shot.keyframe_digest = kd
@@ -860,6 +885,10 @@ class Pipeline:
 
 def _montage(imgs, seconds, out):
     compose.montage_segment(imgs, seconds, out)
+
+
+def _anim(bg, poses, seconds, talk, seed, out):
+    compose.animated_segment(bg, poses, seconds, talk, out, seed)
 
 
 def _still(image, seconds, seed, out):

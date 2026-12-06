@@ -170,7 +170,7 @@ def _prop(d: ImageDraw.ImageDraw, prop: str, hx: float, hy: float, s: float, col
 
 
 def _character(img: Image.Image, ch: Character, cx: float, cy: float, r: float, prop: str, rng: random.Random,
-               goggles: bool = False) -> None:
+               goggles: bool = False, mouth: str = "smile", eyes: str = "open") -> None:
     layer = Image.new("RGBA", img.size, (0, 0, 0, 0))
     d = ImageDraw.Draw(layer, "RGBA")
     base = _hex(ch.palette[0], 225)  # translucent material
@@ -201,15 +201,22 @@ def _character(img: Image.Image, ch: Character, cx: float, cy: float, r: float, 
     dy = (contact[1] - cy) / max(1.0, abs(contact[0] - cx) + abs(contact[1] - cy))
     for side in (-1, 1):
         ex, ey = cx + side * r * 0.36, cy - r * 0.18
-        d.ellipse((ex - r * 0.24, ey - r * 0.3, ex + r * 0.24, ey + r * 0.3), fill=(255, 255, 255, 255), outline=rim, width=int(4 * SS))
-        px, py = ex + dx * r * 0.1, ey + dy * r * 0.12
-        d.ellipse((px - r * 0.12, py - r * 0.14, px + r * 0.12, py + r * 0.14), fill=(25, 25, 40, 255))
-        d.ellipse((px - r * 0.05, py - r * 0.1, px + r * 0.01, py - r * 0.03), fill=(255, 255, 255, 255))
+        if eyes == "closed":
+            d.arc((ex - r * 0.22, ey - r * 0.12, ex + r * 0.22, ey + r * 0.16), 10, 170, fill=rim, width=int(9 * SS))
+        else:
+            d.ellipse((ex - r * 0.24, ey - r * 0.3, ex + r * 0.24, ey + r * 0.3), fill=(255, 255, 255, 255), outline=rim, width=int(4 * SS))
+            px, py = ex + dx * r * 0.1, ey + dy * r * 0.12
+            d.ellipse((px - r * 0.12, py - r * 0.14, px + r * 0.12, py + r * 0.14), fill=(25, 25, 40, 255))
+            d.ellipse((px - r * 0.05, py - r * 0.1, px + r * 0.01, py - r * 0.03), fill=(255, 255, 255, 255))
         d.arc((ex - r * 0.25, ey - r * 0.5, ex + r * 0.25, ey - r * 0.28), 200, 340, fill=rim, width=int(8 * SS))
     if goggles:
         d.rounded_rectangle((cx - r * 0.7, cy - r * 0.52, cx + r * 0.7, cy + r * 0.16), radius=r * 0.3, outline=(60, 60, 80, 255), width=int(12 * SS))
         d.rounded_rectangle((cx - r * 0.66, cy - r * 0.48, cx + r * 0.66, cy + r * 0.12), radius=r * 0.28, fill=(200, 240, 255, 60))
-    d.arc((cx - r * 0.25, cy + r * 0.08, cx + r * 0.25, cy + r * 0.42), 15, 165, fill=(40, 25, 35, 255), width=int(9 * SS))
+    if mouth == "open":
+        d.ellipse((cx - r * 0.17, cy + r * 0.12, cx + r * 0.17, cy + r * 0.44), fill=(60, 20, 35, 255), outline=(40, 25, 35, 255), width=int(5 * SS))
+        d.ellipse((cx - r * 0.1, cy + r * 0.3, cx + r * 0.1, cy + r * 0.42), fill=(235, 110, 120, 255))
+    else:
+        d.arc((cx - r * 0.25, cy + r * 0.08, cx + r * 0.25, cy + r * 0.42), 15, 165, fill=(40, 25, 35, 255), width=int(9 * SS))
     img.alpha_composite(layer)
 
 
@@ -230,6 +237,41 @@ def render_keyframe(scene: Scene, characters: dict[str, Character], seed: str) -
     buf = io.BytesIO()
     out.save(buf, "PNG", optimize=True)
     return buf.getvalue()
+
+
+def _placements(scene: Scene, characters: dict[str, Character]):
+    chars = [characters[c] for c in scene.character_ids if c in characters] or list(characters.values())[:1]
+    if len(chars) == 1:
+        return [(chars[0], W * SS * 0.46, H * SS * 0.42, W * SS * 0.27)]
+    n = min(len(chars), 4)
+    return [(ch, W * SS * (0.22 + 0.56 * i / max(1, n - 1)), H * SS * (0.38 + 0.08 * (i % 2)), W * SS * 0.13)
+            for i, ch in enumerate(chars[:n])]
+
+
+def _png(img: Image.Image, mode: str = "RGB") -> bytes:
+    out = img.convert(mode).resize((W, H), Image.LANCZOS)
+    buf = io.BytesIO()
+    out.save(buf, "PNG", optimize=mode == "RGB")
+    return buf.getvalue()
+
+
+def render_scene_layers(scene: Scene, characters: dict[str, Character], seed: str) -> dict:
+    """Background plus, per character, transparent full-frame poses: mouth closed, mouth open, eyes closed.
+
+    The compositor animates these (bob/sway, blinks, mouth flaps on each narrated word).
+    """
+    rng = random.Random(seed)
+    bg = _background(scene.setting, rng)
+    goggles = "goggle" in (scene.prop + scene.visual_prompt).lower()
+    chars = []
+    for ch, cx, cy, r in _placements(scene, characters):
+        poses = []
+        for mouth, eyes in (("smile", "open"), ("open", "open"), ("smile", "closed")):
+            layer = Image.new("RGBA", bg.size, (0, 0, 0, 0))
+            _character(layer, ch, cx, cy, r, scene.prop, random.Random(seed + ch.id), goggles, mouth, eyes)
+            poses.append(_png(layer, "RGBA"))
+        chars.append(poses)
+    return {"bg": _png(bg), "chars": chars}
 
 
 def render_end_card(brand: str, seed: str = "end") -> bytes:

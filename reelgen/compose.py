@@ -111,6 +111,51 @@ def still_segment(image: Path, seconds: float, out: Path, seed: int = 0) -> None
          "-r", str(FPS), "-an", str(out)])
 
 
+def animated_segment(bg: Path, chars: list[list[Path]], seconds: float, talk: list[tuple[float, float]], out: Path,
+                     seed: int = 0) -> None:
+    """Free puppet animation: each character bobs and sways, blinks, and flaps its mouth on narrated words.
+
+    ``chars`` holds per-character [mouth-closed, mouth-open, eyes-closed] full-frame RGBA poses.
+    ``talk`` holds mouth-open intervals (seconds, relative to this segment) for the speaking character.
+    """
+    n = frames(seconds)
+    args = [tool("ffmpeg"), "-y", "-hide_banner", "-loglevel", "error", "-loop", "1", "-framerate", str(FPS), "-i", str(bg)]
+    for poses in chars:
+        for p in poses:
+            args += ["-loop", "1", "-framerate", str(FPS), "-i", str(p)]
+    talk_expr = "+".join(f"between(t,{a:.3f},{b:.3f})" for a, b in talk) or "0"
+    graph, cur, idx = [], "0:v", 1
+    for i, _poses in enumerate(chars):
+        ph = (seed * 1.7 + i * 2.1) % 6.28
+        x = f"'14*sin(2*PI*0.55*t+{ph:.2f})'"
+        y = f"'-16*abs(sin(2*PI*0.9*t+{ph:.2f}))'"
+        blink = f"'lt(mod(t+{(seed + i) * 0.83 % 3:.2f},3.4),0.13)'"
+        speak = f"'{talk_expr}'" if i == 0 else "'0'"
+        for j, en in enumerate(("'1'", speak, blink)):
+            nxt = f"v{i}_{j}"
+            graph.append(f"[{cur}][{idx + j}:v]overlay=x={x}:y={y}:enable={en}:format=auto[{nxt}]")
+            cur = nxt
+        idx += 3
+    sx = 1 if seed % 2 == 0 else -1
+    d = max(seconds, 0.5)
+    graph.append(f"[{cur}]scale=1188:2112,crop=1080:1920:x='54+{sx}*30*sin(2*PI*t/{d * 2:.3f})':"
+                 f"y='96+18*sin(2*PI*t/{d * 1.6:.3f})',fps={FPS},format=yuv420p[v]")
+    args += ["-filter_complex", ";".join(graph), "-map", "[v]", "-frames:v", str(n), "-c:v", "libx264", "-preset", "veryfast",
+             "-crf", "18", "-pix_fmt", "yuv420p", "-r", str(FPS), "-an", str(out)]
+    run(args)
+
+
+def mouth_flaps(words: list[tuple[float, float]], flap: float = 0.17) -> list[tuple[float, float]]:
+    """Open/close the mouth roughly every ``flap`` seconds while each word is spoken."""
+    out = []
+    for a, b in words:
+        k = max(1, round((b - a) / flap))
+        step = (b - a) / k
+        for j in range(k):
+            out.append((a + j * step, a + j * step + step * 0.6))
+    return out
+
+
 def clip_segment(clip: Path, seconds: float, out: Path) -> None:
     """Fit any clip to 1080x1920@30 and exactly ``seconds`` (hold last frame if short)."""
     n = frames(seconds)
