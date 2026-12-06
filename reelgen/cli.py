@@ -301,6 +301,10 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--config", help="reelgen.toml path (default: ./reelgen.toml)")
     sub = p.add_subparsers(dest="cmd", required=True)
 
+    sv = sub.add_parser("serve", help="local web UI on http://127.0.0.1:PORT (free previews only)")
+    sv.add_argument("--port", type=int, default=8765)
+    sv.add_argument("--runs", default="runs/web", help="folder for jobs created from the UI")
+
     sub.add_parser("doctor", help="check Python, venv, ffmpeg/ffprobe, font, store, providers")
 
     d = sub.add_parser("demo", help="canonical 30 s skincare fixture, fully offline")
@@ -412,7 +416,14 @@ def build_parser() -> argparse.ArgumentParser:
     return p
 
 
-COMMANDS = {"doctor": cmd_doctor, "demo": cmd_demo, "generate": cmd_generate, "draft": cmd_draft, "render": cmd_render,
+def cmd_serve(pipe, a) -> int:
+    from .server import serve
+
+    serve(a.port, a.store, a.config, a.runs)
+    return 0
+
+
+COMMANDS = {"serve": cmd_serve,"doctor": cmd_doctor, "demo": cmd_demo, "generate": cmd_generate, "draft": cmd_draft, "render": cmd_render,
             "estimate": cmd_estimate, "inspect": cmd_inspect, "revise": cmd_revise, "review": cmd_review,
             "export": cmd_export, "spend": cmd_spend, "reconcile": cmd_reconcile}
 

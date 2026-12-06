@@ -23,6 +23,14 @@ python -m reelgen doctor
 
 Exact versions of every package, including transitive ones, are listed in `requirements.lock`. The job store defaults to `%LOCALAPPDATA%\reelgen\reelgen.db`, which is on a local disk. Do not move it into OneDrive. You can override the location with `--store` or `REELGEN_STORE`.
 
+## Local web UI
+
+```powershell
+python -m reelgen serve            # open http://127.0.0.1:8765 (this computer only; Ctrl+C to stop)
+```
+
+Paste your text or pick a `.txt` or `.md` file, choose a mode, and click **Generate preview**. The reel plays in the page. You can accept a notes draft and approve the render there. The UI only makes free previews; live (paid) renders stay on the command line with `--cap-cents`. Jobs created from the UI go in `runs\web\`.
+
 ## Everyday use
 
 ```powershell
