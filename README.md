@@ -29,7 +29,13 @@ Exact versions of every package, including transitive ones, are listed in `requi
 python -m reelgen serve            # open http://127.0.0.1:8765 (this computer only; Ctrl+C to stop)
 ```
 
-Paste your text or pick a `.txt` or `.md` file, choose a mode, and click **Generate preview**. The reel plays in the page. You can accept a notes draft and approve the render there. The UI only makes free previews; live (paid) renders stay on the command line with `--cap-cents`. Jobs created from the UI go in `runs\web\`.
+**Avishkar Reel Studio** walks through three steps:
+
+1. **Write.** Paste text, drop a `.txt` or `.md` file onto the box, or click one of the sample Avishkar scripts. As you type, it shows the word count, an estimated length and the number of scenes.
+2. **Choose.** Pick *Exact script* or *From notes*, one of seven local voices (or none), and an optional length in seconds.
+3. **Generate.** The reel plays in a phone-shaped preview, with Download MP4 and Captions (SRT) buttons, a table showing which part of your text each spoken line came from, and buttons to accept the draft and approve the reel.
+
+If the player's speaker icon is grey, open the page in Edge or Chrome. VS Code's built-in browser can't play the AAC audio. The UI only makes free previews; live (paid) renders stay on the command line with `--cap-cents`. Jobs created from the UI go in `runs\web\`.
 
 ## Local voice (free, offline, commercial use allowed)
 
