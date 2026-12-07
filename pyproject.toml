@@ -28,7 +28,7 @@ reelgen = "reelgen.cli:main"
 include = ["reelgen*"]
 
 [tool.setuptools.package-data]
-reelgen = ["assets/fonts/*", "fixtures/*", "providers/*.ps1"]
+reelgen = ["assets/*.html", "assets/fonts/*", "fixtures/*", "providers/*.ps1"]
 
 [tool.ruff]
 line-length = 110

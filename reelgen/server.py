@@ -25,51 +25,7 @@ RENDER_LOCK = threading.Lock()
 VOICES = {"af_heart", "af_bella", "af_nicole", "am_michael", "am_adam", "bf_emma", "bm_george"}
 MEDIA = {"reel.mp4", "reel.srt", "contact_sheet.png", "manifest.json"}
 
-PAGE = """<!doctype html><html><head><meta charset="utf-8"><title>Avishkar reel generator</title>
-<style>
-body{font-family:system-ui,Segoe UI,sans-serif;margin:0;background:#14121c;color:#eee}
-main{display:grid;grid-template-columns:minmax(320px,1fr) 380px;gap:24px;padding:24px;max-width:1200px;margin:auto}
-h1{font-size:20px;margin:0 0 12px}textarea{width:100%;height:220px;background:#221f2e;color:#eee;border:1px solid #444;border-radius:8px;padding:10px;font-size:15px}
-.row{display:flex;gap:12px;align-items:center;margin:10px 0;flex-wrap:wrap}button{background:#7c6cff;color:#fff;border:0;border-radius:8px;padding:10px 16px;font-size:15px;cursor:pointer}
-button.alt{background:#333}button:disabled{opacity:.5}select,input{background:#221f2e;color:#eee;border:1px solid #444;border-radius:6px;padding:6px}
-video{width:360px;aspect-ratio:9/16;background:#000;border-radius:12px}#msg{white-space:pre-wrap;color:#ffcf6b;min-height:1.2em}
-table{border-collapse:collapse;width:100%;font-size:14px}td{border-top:1px solid #333;padding:6px;vertical-align:top}.muted{color:#999;font-size:13px}
-a{color:#a99bff}
-</style></head><body><main><section>
-<h1>Avishkar reel generator · local preview</h1>
-<textarea id="text" placeholder="Paste the words for this reel..."></textarea>
-<div class="row"><input type="file" id="file" accept=".txt,.md">
-<label>Mode <select id="mode"><option value="script">script (exact words)</option><option value="notes">notes (draft from points)</option></select></label>
-<label>Voice <select id="voice">
-<option value="af_heart">Heart (female, US)</option><option value="af_bella">Bella (female, US)</option>
-<option value="af_nicole">Nicole (female, US, soft)</option><option value="am_michael">Michael (male, US)</option>
-<option value="am_adam">Adam (male, US)</option><option value="bf_emma">Emma (female, UK)</option>
-<option value="bm_george">George (male, UK)</option><option value="none">No voice (timing tones)</option></select></label>
-<label>Target s <input id="target" type="number" min="1" step="1" style="width:70px" placeholder="auto"></label></div>
-<div class="row"><button id="go">Generate preview</button><span class="muted">Free and offline: local art + local voice. Live renders: use the CLI with --cap-cents.</span></div>
-<div id="msg"></div><div id="draft"></div>
-<h1 style="margin-top:24px">Jobs</h1><div id="jobs" class="muted"></div>
-</section><aside><video id="vid" controls playsinline></video>
-<div class="row"><button class="alt" id="accept" disabled>Accept draft</button><button class="alt" id="approve" disabled>Approve render</button></div>
-<div id="links" class="muted"></div></aside></main>
-<script>
-let job=null;const $=id=>document.getElementById(id);
-$('file').onchange=async e=>{const f=e.target.files[0];if(f){$('text').value=await f.text();}};
-async function api(path,body){const r=await fetch(path,{method:body?'POST':'GET',headers:{'Content-Type':'application/json'},body:body?JSON.stringify(body):undefined});const j=await r.json();if(!r.ok)throw j;return j;}
-function show(j){job=j.job_id;let h='<table>';for(const l of j.lines){h+=`<tr><td>${l.id}</td><td>${esc(l.text)}</td><td class=muted>${l.sources}</td></tr>`}h+='</table>';
-if(j.issues.length)h+='<p>Review issues:<br>'+j.issues.map(esc).join('<br>')+'</p>';h+=`<p class=muted>Job ${j.job_id} · revision ${j.revision} · ${j.status}</p>`;$('draft').innerHTML=h;
-$('accept').disabled=j.status==='accepted';$('approve').disabled=!j.video;
-if(j.video){$('vid').src=j.video+'?t='+Date.now();$('links').innerHTML=`<a href="${j.video}" download>reel.mp4</a> · <a href="${j.srt}">reel.srt</a> · <a href="${j.sheet}" target=_blank>contact sheet</a> · ${j.duration}s`;}}
-function esc(s){return s.replace(/[&<>]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]))}
-$('go').onclick=async()=>{$('go').disabled=true;$('msg').textContent='Rendering preview (about 10-30 s)...';
-try{const t=$('target').value;show(await api('/api/generate',{text:$('text').value,mode:$('mode').value,voice:$('voice').value,target_seconds:t?Number(t):null}));$('msg').textContent='';}
-catch(e){$('msg').textContent=(e.error||'Failed')+(e.hint?'\\n'+e.hint:'');}finally{$('go').disabled=false;jobs();}};
-$('accept').onclick=async()=>{try{show(await api('/api/accept',{job}));$('msg').textContent='Draft accepted.'}catch(e){$('msg').textContent=e.error+(e.hint?'\\n'+e.hint:'')}};
-$('approve').onclick=async()=>{try{const r=await api('/api/approve',{job});$('msg').textContent='Approved render '+r.render_digest.slice(0,12)}catch(e){$('msg').textContent=e.error+(e.hint?'\\n'+e.hint:'')}};
-async function jobs(){const j=await api('/api/jobs');$('jobs').innerHTML=j.map(x=>`<div><a href="#" onclick="load('${x.id}');return false">${x.id}</a> ${x.mode} r${x.rev} ${x.state}</div>`).join('');}
-async function load(id){show(await api('/api/job/'+id));}
-jobs();
-</script></body></html>"""
+PAGE_FILE = Path(__file__).parent / "assets" / "ui.html"
 
 
 class App:
@@ -149,7 +105,7 @@ def make_handler(app: App, port: int):
             if not self._trusted(post=False):
                 return self._json(403, {"error": "forbidden"})
             if path == "/":
-                b = PAGE.encode("utf-8")
+                b = PAGE_FILE.read_bytes()
                 self.send_response(200)
                 self.send_header("Content-Type", "text/html; charset=utf-8")
                 self.send_header("Content-Length", str(len(b)))
@@ -215,7 +171,7 @@ def make_handler(app: App, port: int):
             self.wfile.write(chunk)
 
         def _post(self, path: str, body: dict):
-            pipe = app.pipe(body.get("voice") if path == "/api/generate" else None)
+            pipe = app.pipe(body.get("voice") if path in ("/api/generate", "/api/accept") else None)
             if path == "/api/generate":
                 src = load_source(text=body.get("text"), content_file=None, mode=body.get("mode") or "script")
                 opts = JobOptions(target_seconds=body.get("target_seconds"))
