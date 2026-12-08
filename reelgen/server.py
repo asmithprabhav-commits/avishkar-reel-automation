@@ -20,6 +20,7 @@ from .errors import DurationError, ReelgenError
 from .intake import load_source
 from .pipeline import JobOptions, Pipeline
 from .store import Store
+from .styles import STYLES, get_style
 
 RENDER_LOCK = threading.Lock()
 VOICES = {"af_heart", "af_bella", "af_nicole", "am_michael", "am_adam", "bf_emma", "bm_george"}
@@ -47,6 +48,7 @@ class App:
         rev = pipe.revision(job)
         r = pipe.current_render(job)
         v = {"job_id": job["id"], "revision": rev.revision, "status": rev.status, "issues": rev.issues,
+             "style": pipe.options(job).style,
              "lines": [{"id": ln.id, "text": ln.text, "sources": ",".join(ln.source_segment_ids)} for ln in rev.lines],
              "video": None}
         if r is not None:
@@ -133,9 +135,12 @@ def make_handler(app: App, port: int):
 
         def _get(self, path: str):
             pipe = app.pipe()
+            if path == "/api/styles":
+                return self._json(200, [st.as_dict() for st in STYLES.values()])
             if path == "/api/jobs":
-                rows = pipe.store.q("SELECT id, mode, state, current_revision FROM jobs ORDER BY created_at DESC LIMIT 30")
-                return self._json(200, [{"id": r["id"], "mode": r["mode"], "state": r["state"], "rev": r["current_revision"]} for r in rows])
+                rows = pipe.store.q("SELECT id, mode, state, current_revision, options_json FROM jobs ORDER BY created_at DESC LIMIT 30")
+                return self._json(200, [{"id": r["id"], "mode": r["mode"], "state": r["state"], "rev": r["current_revision"],
+                                         "style": json.loads(r["options_json"]).get("style", "avishkar")} for r in rows])
             if path.startswith("/api/job/"):
                 return self._json(200, app.job_view(pipe, path.rsplit("/", 1)[1]))
             if path.startswith("/media/"):
@@ -174,7 +179,7 @@ def make_handler(app: App, port: int):
             pipe = app.pipe(body.get("voice") if path in ("/api/generate", "/api/accept") else None)
             if path == "/api/generate":
                 src = load_source(text=body.get("text"), content_file=None, mode=body.get("mode") or "script")
-                opts = JobOptions(target_seconds=body.get("target_seconds"))
+                opts = JobOptions(target_seconds=body.get("target_seconds"), style=get_style(body.get("style")).slug)
                 with RENDER_LOCK:
                     out = app.runs / time.strftime("%Y%m%d-%H%M%S")
                     job_id = pipe.create_job(src, out, opts)

@@ -252,3 +252,4 @@ class Manifest(Strict):
     render_digest: str
     spend_cents: dict[str, int]
     created_at: str
+    style: str = "avishkar"  # art style slug (reelgen.styles)

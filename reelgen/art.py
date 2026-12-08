@@ -13,7 +13,9 @@ import random
 
 from PIL import Image, ImageDraw, ImageFilter
 
+from .looks import Look, get_look
 from .models import Character, Scene
+from .styles import DEFAULT_STYLE
 
 W, H = 1080, 1920
 SS = 2  # supersampling factor for smooth edges
@@ -47,8 +49,10 @@ SETTINGS = {
 }
 
 
-def _background(setting: str, rng: random.Random) -> Image.Image:
+def _background(setting: str, rng: random.Random, look: Look | None = None) -> Image.Image:
     (top, bot), accent = SETTINGS.get(setting, SETTINGS["studio"])
+    if look is not None and look.scheme is not None:
+        (top, bot), accent = look.scheme(setting, ((top, bot), accent))
     w, h = W * SS, H * SS
     bg = _vgrad(w, h, _hex(top), _hex(bot))
     d = ImageDraw.Draw(bg, "RGBA")
@@ -92,7 +96,8 @@ def _background(setting: str, rng: random.Random) -> Image.Image:
             x, y = rng.randrange(w), rng.randrange(int(h * 0.8))
             r = rng.randrange(20, 90) * SS
             d.ellipse((x - r, y - r, x + r, y + r), fill=_hex(accent, rng.randrange(30, 90)))
-    return bg.filter(ImageFilter.GaussianBlur(10 * SS))
+    blur = 10 if look is None else look.blur
+    return bg.filter(ImageFilter.GaussianBlur(blur * SS)) if blur else bg
 
 
 def _body_shape(d: ImageDraw.ImageDraw, arche: str, cx: float, cy: float, r: float, fill, outline) -> None:
@@ -220,7 +225,10 @@ def _character(img: Image.Image, ch: Character, cx: float, cy: float, r: float, 
     img.alpha_composite(layer)
 
 
-def render_keyframe(scene: Scene, characters: dict[str, Character], seed: str) -> bytes:
+def render_keyframe(scene: Scene, characters: dict[str, Character], seed: str, style: str = DEFAULT_STYLE) -> bytes:
+    if not get_look(style).is_default:
+        lay = render_scene_layers(scene, characters, seed, style)
+        return flatten_layers(lay["bg"], [poses[0] for poses in lay["chars"]])
     rng = random.Random(seed)
     img = _background(scene.setting, rng)
     chars = [characters[c] for c in scene.character_ids if c in characters] or list(characters.values())[:1]
@@ -249,19 +257,28 @@ def _placements(scene: Scene, characters: dict[str, Character]):
 
 
 def _png(img: Image.Image, mode: str = "RGB") -> bytes:
-    out = img.convert(mode).resize((W, H), Image.LANCZOS)
+    return _encode(_final(img, mode), mode)
+
+
+def _final(img: Image.Image, mode: str) -> Image.Image:
+    return img.convert(mode).resize((W, H), Image.LANCZOS)
+
+
+def _encode(img: Image.Image, mode: str) -> bytes:
     buf = io.BytesIO()
-    out.save(buf, "PNG", optimize=mode == "RGB")
+    img.convert(mode).save(buf, "PNG", optimize=mode == "RGB")
     return buf.getvalue()
 
 
-def render_scene_layers(scene: Scene, characters: dict[str, Character], seed: str) -> dict:
+def render_scene_layers(scene: Scene, characters: dict[str, Character], seed: str, style: str = DEFAULT_STYLE) -> dict:
     """Background plus, per character, transparent full-frame poses: mouth closed, mouth open, eyes closed.
 
-    The compositor animates these (bob/sway, blinks, mouth flaps on each narrated word).
+    The compositor animates these (bob/sway, blinks, mouth flaps on each narrated word). ``style`` picks the
+    preview look (see reelgen.looks); every pose of a character gets the same seeded treatment.
     """
+    look = get_look(style)
     rng = random.Random(seed)
-    bg = _background(scene.setting, rng)
+    bg = _background(scene.setting, rng, look)
     goggles = "goggle" in (scene.prop + scene.visual_prompt).lower()
     chars = []
     for ch, cx, cy, r in _placements(scene, characters):
@@ -269,15 +286,29 @@ def render_scene_layers(scene: Scene, characters: dict[str, Character], seed: st
         for mouth, eyes in (("smile", "open"), ("open", "open"), ("smile", "closed")):
             layer = Image.new("RGBA", bg.size, (0, 0, 0, 0))
             _character(layer, ch, cx, cy, r, scene.prop, random.Random(seed + ch.id), goggles, mouth, eyes)
-            poses.append(_png(layer, "RGBA"))
+            if look.is_default:
+                poses.append(_png(layer, "RGBA"))
+            else:
+                poses.append(_encode(look.finish_char(_final(layer, "RGBA"), seed + ch.id, (cx / SS, cy / SS, r / SS)), "RGBA"))
         chars.append(poses)
-    return {"bg": _png(bg), "chars": chars}
+    if look.is_default:
+        return {"bg": _png(bg), "chars": chars}
+    return {"bg": _encode(look.bg(_final(bg, "RGB"), scene.setting, seed), "RGB"), "chars": chars}
 
 
-def render_end_card(brand: str, seed: str = "end") -> bytes:
+def flatten_layers(bg_png: bytes, pose_pngs: list[bytes]) -> bytes:
+    """One still (the keyframe) from a background and the first pose of each character."""
+    img = Image.open(io.BytesIO(bg_png)).convert("RGBA")
+    for p in pose_pngs:
+        img.alpha_composite(Image.open(io.BytesIO(p)).convert("RGBA"))
+    return _encode(img.convert("RGB"), "RGB")
+
+
+def render_end_card(brand: str, seed: str = "end", style: str = DEFAULT_STYLE) -> bytes:
     """Original Avishkar end card background (brand text is drawn by the compositor)."""
+    look = get_look(style)
     rng = random.Random(seed)
-    img = _background("dark", rng)
+    img = _background("dark", rng, look)
     d = ImageDraw.Draw(img, "RGBA")
     cx, cy, r = W * SS / 2, H * SS * 0.40, W * SS * 0.16
     for k in range(6):
@@ -286,6 +317,8 @@ def render_end_card(brand: str, seed: str = "end") -> bytes:
                    cx + math.cos(a) * r + r * 0.45, cy + math.sin(a) * r + r * 0.45), fill=(120, 110, 255, 70))
     d.ellipse((cx - r * 0.6, cy - r * 0.6, cx + r * 0.6, cy + r * 0.6), fill=(255, 200, 90, 220))
     out = img.convert("RGB").resize((W, H), Image.LANCZOS)
+    if not look.is_default:
+        out = look.bg(out, "dark", seed)
     buf = io.BytesIO()
     out.save(buf, "PNG", optimize=True)
     return buf.getvalue()

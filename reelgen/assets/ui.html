@@ -38,6 +38,8 @@ select:focus,input:focus{border-color:var(--brand)}
 .seg button{flex:1;background:none;border:0;color:var(--muted);padding:8px;border-radius:8px;font-size:14px;cursor:pointer}
 .seg button.on{background:var(--brand);color:#fff}
 .hint{font-size:12px;color:var(--muted);margin-top:6px}
+.stylepick{margin-top:16px;padding-top:16px;border-top:1px solid var(--line)}
+.stylepick .hint b{color:var(--text);font-weight:600}
 .go{width:100%;border:0;border-radius:12px;padding:15px;font-size:16px;font-weight:700;color:#fff;cursor:pointer;background:linear-gradient(135deg,var(--brand),var(--brand2));box-shadow:0 8px 24px #7c6cff40;transition:transform .1s,opacity .2s}
 .go:hover{transform:translateY(-1px)} .go:disabled{opacity:.55;cursor:wait;transform:none}
 .progress{display:none;margin-top:14px}
@@ -125,6 +127,12 @@ td.src{color:var(--muted);font-size:12px;width:70px}
         <div class="hint">Never cuts words; tells you if it won't fit.</div>
       </div>
     </div>
+    <div class="stylepick">
+      <label class="f" for="style">Style</label>
+      <select id="style"><option value="avishkar">Avishkar mascots</option></select>
+      <div class="hint" id="stylehint">Glossy translucent 3D-style mascots, soft studio light, big eyes.</div>
+      <div class="hint">Previews draw a free offline version of the style. Live renders send it to the planner and image model as art direction.</div>
+    </div>
   </div>
 
   <div class="card">
@@ -165,6 +173,30 @@ td.src{color:var(--muted);font-size:12px;width:70px}
 <script>
 const $ = id => document.getElementById(id);
 let job = null, mode = "script", timer = null;
+const STYLE_NAMES = {avishkar: "Avishkar mascots"};
+
+async function loadStyles() {
+  const sel = $("style"), groups = {};
+  let list;
+  try { list = await api("/api/styles"); } catch (e) { return; }
+  sel.innerHTML = "";
+  for (const s of list) {
+    STYLE_NAMES[s.slug] = s.name;
+    let g = groups[s.group];
+    if (!g) { g = groups[s.group] = document.createElement("optgroup"); g.label = s.group; sel.appendChild(g); }
+    const o = document.createElement("option");
+    o.value = s.slug; o.textContent = s.name; o.dataset.looks = s.looks_like; o.dataset.suits = s.suits;
+    g.appendChild(o);
+  }
+  const saved = localStorage.getItem("reelStyle");
+  if (saved && STYLE_NAMES[saved]) sel.value = saved;
+  styleHint();
+}
+function styleHint() {
+  const o = $("style").selectedOptions[0];
+  if (o && o.dataset.looks) $("stylehint").innerHTML = `${esc(o.dataset.looks)}. <b>Suits:</b> ${esc(o.dataset.suits)}.`;
+}
+$("style").onchange = () => { localStorage.setItem("reelStyle", $("style").value); styleHint(); };
 
 const SAMPLES = {
   "Revenue leak": "Your clinic runs on five different tools. None of them talk to each other. Leads slip through, bookings double up, and follow-ups get forgotten. Avishkar connects the tools you already pay for. No rip-and-replace. Get your free practice audit.",
@@ -224,6 +256,7 @@ function busy(on) {
 
 function show(j) {
   job = j.job_id;
+  if (j.style && STYLE_NAMES[j.style]) { $("style").value = j.style; styleHint(); }
   $("draftcard").style.display = "block";
   $("status").textContent = j.status === "accepted" ? "Accepted" : "Draft: review it";
   $("status").className = "tag " + (j.status === "accepted" ? "rendered" : "drafted");
@@ -246,7 +279,8 @@ $("go").onclick = async () => {
   say(""); busy(true);
   try {
     const t = $("target").value;
-    show(await api("/api/generate", {text: $("text").value, mode, voice: $("voice").value, target_seconds: t ? Number(t) : null}));
+    show(await api("/api/generate", {text: $("text").value, mode, voice: $("voice").value, style: $("style").value,
+                                     target_seconds: t ? Number(t) : null}));
     say("Your reel is ready. Press play on the right. ▶", "ok");
   } catch (e) { say((e.error || "Something went wrong.") + (e.hint ? "\n\n💡 " + e.hint : ""), "err"); }
   finally { busy(false); jobs(); }
@@ -265,10 +299,10 @@ $("approve").onclick = async () => {
 async function jobs() {
   const list = await api("/api/jobs");
   if (!list.length) return;
-  $("jobs").innerHTML = list.map(x => `<div class="job" data-id="${esc(x.id)}"><span>${esc(x.id.slice(4, 12))} · ${esc(x.mode)} · r${x.rev}</span><span class="tag ${esc(x.state)}">${esc(x.state)}</span></div>`).join("");
+  $("jobs").innerHTML = list.map(x => `<div class="job" data-id="${esc(x.id)}"><span>${esc(x.id.slice(4, 12))} · ${esc(STYLE_NAMES[x.style] || x.style || "")} · ${esc(x.mode)} · r${x.rev}</span><span class="tag ${esc(x.state)}">${esc(x.state)}</span></div>`).join("");
   for (const el of $("jobs").children) el.onclick = async () => { try { show(await api("/api/job/" + el.dataset.id)); say(""); } catch (e) { say(e.error || "Failed", "err"); } };
 }
-jobs(); count();
+loadStyles().then(jobs); count();
 </script>
 </body>
 </html>

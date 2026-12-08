@@ -6,6 +6,7 @@ Paste the words for a reel (or point at a UTF-8 `.txt`/`.md` file) and get a ver
 * **Notes mode:** the tool drafts narration from your bullet points, shows which point each line came from, and waits for you to edit or accept it.
 * **Preview (free):** offline procedural art plus timing audio (soft tones, not speech) or the free Windows voice. Every preview is labelled in the picture and in its manifest.
 * **Live (paid):** Claude plans the scenes, Runway generates the art and motion, and ElevenLabs reads the narration. Live renders only run within a spend cap you authorise.
+* **Styles:** render in the Avishkar mascot style or one of 17 animation styles from [toonshorts](https://github.com/sannatkrdev-art/toonshorts-skill): pop art, pencil, clay, paper cutout, watercolour, lo-fi anime, X-ray and more. See [Art styles](#art-styles).
 
 ## Setup (Windows 11, PowerShell)
 
@@ -32,7 +33,7 @@ python -m reelgen serve            # open http://127.0.0.1:8765 (this computer o
 **Avishkar Reel Studio** walks through three steps:
 
 1. **Write.** Paste text, drop a `.txt` or `.md` file onto the box, or click one of the sample Avishkar scripts. As you type, it shows the word count, an estimated length and the number of scenes.
-2. **Choose.** Pick *Exact script* or *From notes*, one of seven local voices (or none), and an optional length in seconds.
+2. **Choose.** Pick *Exact script* or *From notes*, one of seven local voices (or none), an optional length in seconds, and a **Style** from the drop-down menu. Under the menu it says what the style looks like and what it suits.
 3. **Generate.** The reel plays in a phone-shaped preview, with Download MP4 and Captions (SRT) buttons, a table showing which part of your text each spoken line came from, and buttons to accept the draft and approve the reel.
 
 If the player's speaker icon is grey, open the page in Edge or Chrome. VS Code's built-in browser can't play the AAC audio. The UI only makes free previews; live (paid) renders stay on the command line with `--cap-cents`. Jobs created from the UI go in `runs\web\`.
@@ -67,9 +68,28 @@ python -m reelgen draft accept runs/notes --revision 2
 
 # Optional: a target length. If the words cannot fit, nothing is cut; you get an estimate and two choices.
 python -m reelgen generate --text "..." --target-seconds 20 --out runs/short
+
+# Optional: an art style (list them with: python -m reelgen styles)
+python -m reelgen generate --text "..." --style papercut --preview --out runs/papercut
 ```
 
 Outputs go to `<out>\preview\` (or `<out>\live\`): `reel.mp4`, `reel.srt`, `manifest.json` and `contact_sheet.png`. The draft table is in `<out>\draft.md`. Anywhere a job ID is expected, you can give the job ID, a unique prefix of it, or its `--out` folder.
+
+## Art styles
+
+Each job has one style. You choose it with the **Style** menu in Reel Studio or `--style SLUG` on `generate`. `python -m reelgen styles` lists them all. The style is saved with the job, recorded in `manifest.json`, and shown on the preview label.
+
+| Group | Styles (slug) |
+| --- | --- |
+| Default | Avishkar mascots (`avishkar`) |
+| Flat and graphic | Pop art / comic (`popart`), Stick figure (`stick`), Kinetic type (`type`), Collage (`collage`), Cel-shaded anime (`cel`) |
+| Drawn and painted | Pencil (`pencil`), Old ink cartoon (`ink`), Watercolour (`watercolour`), Oil paint (`oilpaint`) |
+| Craft, toy and 3D | Clay (`clay`), Paper cutout (`papercut`), Toy bricks (`bricks`), Miniature town (`minitown`), 3D roundfolk (`roundfolk`) |
+| Mood and tech | Retro anime lo-fi (`lofi`), X-ray scan (`xray`), ASCII terminal (`ascii`) |
+
+* **Previews** draw a free, offline version of the style's signature with Pillow (`reelgen/looks.py`): halftone and thick outlines for pop art, graphite hatching for pencil, studs for toy bricks, and so on. The characters still blink and talk. These are quick approximations, not the hand-built films.
+* **Live renders** send the style's art direction (`reelgen/styles.py`) to the Claude planner and the Runway image model in place of `[style] art_direction`.
+* **Hand-built films:** the full [toonshorts](https://github.com/sannatkrdev-art/toonshorts-skill) Claude Code skill is vendored in `.claude/skills/toonshorts/`. In Claude Code, in this repo, ask for example *"Animate this in the paper cutout style: ..."*. It writes a film in code and renders it with Node 18+, headless Chrome and ffmpeg (run `.claude/skills/toonshorts/scripts/setup.sh` in Git Bash first). Provenance and update steps: `.claude/skills/toonshorts/VENDORED.md`.
 
 ## From preview to a live render of the same revision
 
@@ -132,4 +152,4 @@ gh pr create --fill          # one teammate's review is required before merge
 
 ## Licences
 
-The caption font is Lilita One (SIL Open Font License 1.1). The licence is in `reelgen/assets/fonts/LilitaOne-OFL.txt`. Fixture copy is original synthetic text. Reference reels, downloaded media and paid renders are git-ignored and must not be committed.
+The caption font is Lilita One (SIL Open Font License 1.1). The licence is in `reelgen/assets/fonts/LilitaOne-OFL.txt`. The vendored toonshorts skill is MIT-licensed (Copyright (c) 2026 Sannat Kumar); its licence is in `.claude/skills/toonshorts/LICENSE`. Fixture copy is original synthetic text. Reference reels, downloaded media and paid renders are git-ignored and must not be committed.

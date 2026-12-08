@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Any, Literal
 
 from PIL import Image
-from pydantic import BaseModel
+from pydantic import BaseModel, field_validator
 
 from . import art, compose
 from .artifacts import ArtifactStore, atomic_copy, atomic_write_json, atomic_write_text, sha256_file
@@ -61,6 +61,7 @@ from .planner import (
     validate_plan,
 )
 from .store import Store
+from .styles import DEFAULT_STYLE, get_style
 from .timeline import build_timeline
 from .voice import (
     kokoro_speech,
@@ -83,6 +84,12 @@ class JobOptions(BaseModel):
     bed_digest: str | None = None
     bed_license: str | None = None
     plan_file_digest: str | None = None
+    style: str = DEFAULT_STYLE  # art style slug (reelgen.styles): preview look + live art direction
+
+    @field_validator("style")
+    @classmethod
+    def _known_style(cls, v: str) -> str:
+        return get_style(v).slug
 
 
 @dataclass
@@ -246,6 +253,10 @@ class Pipeline:
 
     def options(self, job) -> JobOptions:
         return JobOptions.model_validate_json(job["options_json"])
+
+    def art_direction(self, job) -> str:
+        """The job's style as art direction for the planner and image model (reelgen.toml's for the default style)."""
+        return get_style(self.options(job).style).art_direction(self.cfg.style.art_direction)
 
     def revision(self, job, rev: int | None = None) -> ScriptRevision:
         n = rev or job["current_revision"]
@@ -421,7 +432,7 @@ class Pipeline:
                 lines_out.append(CostLine(stage=stage, provider=provider.name, estimate_cents=int(cents), units=units))
 
         if ps.planner == "claude" and plan is None and not opts.plan_file_digest:
-            req = self._plan_request(rev)
+            req = self._plan_request(job, rev)
             add("plan", ps.planner_provider, ps.planner_provider.estimate_cents(req), "1 call (max tokens)")
         n_scenes = len([s for s in plan.scenes if s.kind == "story"]) if plan else len(rev.lines)
         if hasattr(ps.voice, "estimate_cents") and not opts.narration_wav_digest:
@@ -497,26 +508,26 @@ class Pipeline:
             raise
 
     # ---------------------------------------------------------------- plan
-    def _plan_request(self, rev: ScriptRevision) -> dict:
-        return claude_request("plan", self.cfg.providers.claude_model, self.cfg.style.art_direction, lines_payload(rev.lines))
+    def _plan_request(self, job, rev: ScriptRevision) -> dict:
+        return claude_request("plan", self.cfg.providers.claude_model, self.art_direction(job), lines_payload(rev.lines))
 
     def _cached_plan(self, job, rev, ps) -> ScenePlan | None:
         if ps.planner == "claude":
-            hit = self.arts.cache_get(self.arts.key("plan", self._plan_request(rev)))
+            hit = self.arts.cache_get(self.arts.key("plan", self._plan_request(job, rev)))
             if hit:
                 try:
                     return parse_plan_json(self.arts.require(hit[0]).read_bytes(), rev.lines, ps.labels.get("planner", "claude"))
                 except PlannerOutputError:
                     return None
             return None
-        return OfflinePlanner().plan(self.source(job), rev.lines, self.cfg.style.art_direction)
+        return OfflinePlanner().plan(self.source(job), rev.lines, self.art_direction(job))
 
     def _plan(self, job, rev: ScriptRevision, ps: ProviderSet, runner: PaidRunner) -> ScenePlan:
         opts = self.options(job)
         if opts.plan_file_digest:
             plan = load_manual_plan(self.arts.require(opts.plan_file_digest), rev.lines)
         elif ps.planner == "claude":
-            req = self._plan_request(rev)
+            req = self._plan_request(job, rev)
             key = self.arts.key("plan", req)
             digest, _ = runner.run(stage="plan", scope="plan", key=key, provider=ps.planner_provider, request=req, kind="plan")
             try:
@@ -527,7 +538,7 @@ class Pipeline:
                     self.store.db.execute("UPDATE jobs SET state='plan_failed' WHERE id=?", (job["id"],))
                 raise
         else:
-            plan = OfflinePlanner().plan(self.source(job), rev.lines, self.cfg.style.art_direction)
+            plan = OfflinePlanner().plan(self.source(job), rev.lines, self.art_direction(job))
         if opts.layout == "fixture-30":
             plan = apply_fixture_layout(plan)
         plan = validate_plan(plan, rev.lines)
@@ -638,6 +649,8 @@ class Pipeline:
     def _keyframes(self, job, plan: ScenePlan, ps: ProviderSet, runner: PaidRunner) -> dict[str, tuple[str, str]]:
         """scene_id -> (digest, source)."""
         supplied = self.store.overrides(job["id"], "keyframe")
+        style = self.options(job).style
+        look = {} if style == DEFAULT_STYLE else {"look": style}  # default-style cache keys stay as they were
         self._layers: dict[str, dict] = {}
         chars = {c.id: c for c in plan.characters}
         out: dict[str, tuple[str, str]] = {}
@@ -646,9 +659,10 @@ class Pipeline:
             if sc.kind == "montage":
                 continue
             if sc.kind == "end_card":
-                key = self.arts.key("endcard", {"brand": self.cfg.style.brand_name, "v": 1})
+                key = self.arts.key("endcard", {"brand": self.cfg.style.brand_name, "v": 1, **look})
                 hit = self.arts.cache_get(key)
-                d = hit[0] if hit else self.arts.put_bytes(art.render_end_card(self.cfg.style.brand_name), ".png", "endcard")
+                d = hit[0] if hit else self.arts.put_bytes(art.render_end_card(self.cfg.style.brand_name, style=style),
+                                                           ".png", "endcard")
                 self.arts.cache_put(key, d, "endcard")
                 out[sc.id] = (d, "procedural")
                 continue
@@ -657,14 +671,19 @@ class Pipeline:
                 continue
             if ps.image is None:
                 deps = {"v": "proc-1", "scene": sc.model_dump(mode="json", exclude={"id", "target_seconds"}),
-                        "chars": [chars[c].model_dump(mode="json") for c in sc.character_ids if c in chars]}
+                        "chars": [chars[c].model_dump(mode="json") for c in sc.character_ids if c in chars], **look}
                 key = self.arts.key("keyframe", deps)
-                self._layers[sc.id] = self._scene_layers(sc, chars, deps, key)
+                lay = self._layers[sc.id] = self._scene_layers(sc, chars, deps, key, style)
                 hit = self.arts.cache_get(key)
                 if hit:
                     out[sc.id] = (hit[0], "procedural")
                     continue
-                d = self.arts.put_bytes(art.render_keyframe(sc, chars, seed=key), ".png", "keyframe")
+                if look:  # the still is the styled layers flattened, so the look is drawn once
+                    png = art.flatten_layers(self.arts.require(lay["bg"]).read_bytes(),
+                                             [self.arts.require(p[0]).read_bytes() for p in lay["chars"]])
+                else:
+                    png = art.render_keyframe(sc, chars, seed=key)
+                d = self.arts.put_bytes(png, ".png", "keyframe")
                 self.arts.cache_put(key, d, "keyframe")
                 out[sc.id] = (d, "procedural")
                 continue
@@ -674,7 +693,7 @@ class Pipeline:
                 if ch is None:
                     continue
                 if cid not in sheets:
-                    req = {"prompt": f"Character sheet of an original mascot: {ch.description}. {self.cfg.style.art_direction} "
+                    req = {"prompt": f"Character sheet of an original mascot: {ch.description}. {self.art_direction(job)} "
                                      "Single character, front three-quarter view, plain light grey background.",
                            "ratio": "1080:1920", "model": ps.image.name}
                     sheets[cid], _ = runner.run(stage="image", scope=f"char:{cid}", key=self.arts.key("sheet", req),
@@ -688,12 +707,12 @@ class Pipeline:
             out[sc.id] = (d, "generated")
         return out
 
-    def _scene_layers(self, sc, chars, deps, seed) -> dict:
+    def _scene_layers(self, sc, chars, deps, seed, style: str = DEFAULT_STYLE) -> dict:
         lkey = self.arts.key("layers", {**deps, "v": "layers-1"})
         hit = self.arts.cache_get(lkey)
         if hit:
             return json.loads(self.arts.require(hit[0]).read_text(encoding="utf-8"))
-        lay = art.render_scene_layers(sc, chars, seed=seed)
+        lay = art.render_scene_layers(sc, chars, seed=seed, style=style)
         layers = {"bg": self.arts.put_bytes(lay["bg"], ".png", "layer-bg"),
                   "chars": [[self.arts.put_bytes(p, ".png", "layer-pose") for p in poses] for poses in lay["chars"]]}
         d = self.arts.put_bytes(json.dumps(layers).encode("utf-8"), ".json", "layers")
@@ -779,6 +798,8 @@ class Pipeline:
             label = "PREVIEW · offline art + " + {"timing": "timing audio (not speech)", "kokoro": "local voice"}.get(ps.voice, "offline voice")
             if rev.status == "draft":
                 label += f" · DRAFT r{rev.revision}"
+            if opts.style != DEFAULT_STYLE:
+                label += f"\nStyle: {get_style(opts.style).name} (preview look)"
         elif ps.test_fakes:
             label = "TEST PROVIDERS · not for release"
         end_card = None
@@ -815,6 +836,7 @@ class Pipeline:
             input_mode=src.mode, spoken_text=rev.lines, plan_digest=plan.digest, scenes=plan.scenes,
             characters=plan.characters, narration=list(narr.values()), timeline=tl, providers=ps.labels,
             untested=untested, caption_style=style, duration_seconds=tl.duration, video_file=video.name, srt_file=srt.name,
+            style=opts.style,
             render_digest=digest,
             spend_cents={"estimated_this_render": est.total_cents, "reserved": spend.reserved_cents,
                          "held_ambiguous": spend.held_cents, "settled": spend.settled_cents},

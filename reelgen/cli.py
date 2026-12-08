@@ -19,6 +19,7 @@ from .models import CostEstimate, InputMode
 from .paid import reconcile
 from .pipeline import JobOptions, Pipeline, RenderOutcome
 from .store import Store
+from .styles import STYLES
 
 CHECKLIST = [
     ("mascot", "Mascot stability: face, colours and silhouette stay consistent within and across shots"),
@@ -75,7 +76,7 @@ def _print_render(o: RenderOutcome) -> None:
 
 
 def _options_from_args(pipe: Pipeline, a) -> JobOptions:
-    o = JobOptions(target_seconds=a.target_seconds, end_card=a.end_card)
+    o = JobOptions(target_seconds=a.target_seconds, end_card=a.end_card, style=a.style)
     if a.logo:
         o.logo_digest = pipe.arts.put_file(a.logo, "logo")
     if a.narration_wav:
@@ -111,6 +112,18 @@ def _render(pipe: Pipeline, job_id: str, *, live: bool, cap: int | None, dry_run
 
 
 # ----------------------------------------------------------------------------- commands
+
+
+def cmd_styles(pipe, a) -> int:
+    group = None
+    for st in STYLES.values():
+        if st.group != group:
+            group = st.group
+            _out(f"\n{group}")
+        _out(f"  {st.slug:<12} {st.name:<20} {st.looks_like}")
+    _out("\nUse one with: python -m reelgen generate ... --style SLUG  (or the Style menu in `python -m reelgen serve`)")
+    _out("Build guides for the 17 toonshorts styles: .claude/skills/toonshorts/references/styles/<slug>.md")
+    return 0
 
 
 def cmd_doctor(pipe, a) -> int:
@@ -306,6 +319,7 @@ def build_parser() -> argparse.ArgumentParser:
     sv.add_argument("--runs", default="runs/web", help="folder for jobs created from the UI")
 
     sub.add_parser("doctor", help="check Python, venv, ffmpeg/ffprobe, font, store, providers")
+    sub.add_parser("styles", help="list the art styles a reel can be generated in")
 
     d = sub.add_parser("demo", help="canonical 30 s skincare fixture, fully offline")
     d.add_argument("--out", default="runs/demo")
@@ -319,6 +333,8 @@ def build_parser() -> argparse.ArgumentParser:
     g.add_argument("--live", action="store_true", help="use configured paid providers within --cap-cents")
     g.add_argument("--out", required=True, help="job folder, e.g. runs/inquiry")
     g.add_argument("--target-seconds", type=float)
+    g.add_argument("--style", choices=list(STYLES), default="avishkar", metavar="SLUG",
+                   help="art style (list them with: python -m reelgen styles)")
     g.add_argument("--cta", help="explicit call to action to speak and caption (otherwise none is added)")
     g.add_argument("--end-card", action="store_true", help="append a brand end card")
     g.add_argument("--logo", help="optional logo PNG shown silently")
@@ -423,7 +439,7 @@ def cmd_serve(pipe, a) -> int:
     return 0
 
 
-COMMANDS = {"serve": cmd_serve,"doctor": cmd_doctor, "demo": cmd_demo, "generate": cmd_generate, "draft": cmd_draft, "render": cmd_render,
+COMMANDS = {"serve": cmd_serve, "styles": cmd_styles, "doctor": cmd_doctor, "demo": cmd_demo, "generate": cmd_generate, "draft": cmd_draft, "render": cmd_render,
             "estimate": cmd_estimate, "inspect": cmd_inspect, "revise": cmd_revise, "review": cmd_review,
             "export": cmd_export, "spend": cmd_spend, "reconcile": cmd_reconcile}
 
