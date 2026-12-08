@@ -35,13 +35,17 @@ class Prices(BaseModel):
 
 class Providers(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    planner: Literal["offline", "claude", "manual"] = "offline"
+    # claude-code: Claude through the Claude Code CLI login (no API key, no per-call charge);
+    # claude: the Anthropic API with ANTHROPIC_API_KEY (paid per call, within --cap-cents)
+    planner: Literal["offline", "claude-code", "claude", "manual"] = "offline"
     image: Literal["offline", "runway"] = "offline"
     voice: Literal["timing", "sapi", "kokoro", "elevenlabs"] = "timing"
     kokoro_voice: str = "af_heart"  # local Kokoro voice (Apache-2.0), e.g. af_heart, am_michael, bf_emma
     kokoro_speed: float = 1.0
     motion: Literal["none", "runway"] = "none"
-    claude_model: str = "claude-opus-5-5"
+    claude_model: str = "claude-opus-5-5"  # the Claude model ID; change it here (or in the website's Settings)
+    claude_cli: str = ""  # path to the claude program; empty = find it automatically
+    claude_effort: str = ""  # claude-code only: low | medium | high | xhigh | max; empty = the model's default
     runway_image_model: Literal["gen4_image", "gen4_image_turbo"] = "gen4_image"
     runway_video_model: Literal["gen4_turbo"] = "gen4_turbo"
     elevenlabs_voice_id: str | None = None

@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "reelgen"
 version = "0.1.0"
-description = "Avishkar content-to-reel generator: pasted text or a UTF-8 file in, a reviewable vertical MP4 + SRT out."
+description = "Avishkar Video Generator: pasted text or a UTF-8 file in, a reviewable vertical MP4 + SRT out."
 readme = "README.md"
 requires-python = ">=3.12"
 license = "LicenseRef-Proprietary"
@@ -28,7 +28,7 @@ reelgen = "reelgen.cli:main"
 include = ["reelgen*"]
 
 [tool.setuptools.package-data]
-reelgen = ["assets/*.html", "assets/fonts/*", "fixtures/*", "providers/*.ps1"]
+reelgen = ["assets/fonts/*", "assets/web/*", "assets/web/fonts/*", "fixtures/*", "providers/*.ps1"]
 
 [tool.ruff]
 line-length = 110

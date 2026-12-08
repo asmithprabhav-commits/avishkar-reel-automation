@@ -1,6 +1,6 @@
 # Contributing
 
-Thanks for helping build the Avishkar reel generator. Setup steps are in [README.md](README.md).
+Thanks for helping build the Avishkar Video Generator. Setup steps are in [README.md](README.md).
 
 ## Workflow
 
