@@ -1,11 +1,12 @@
 # Copy to reelgen.toml (git-ignored) and edit. Secrets go in .env, never here.
 
 [providers]
-planner = "offline"     # offline | claude | manual
+planner = "offline"     # offline | claude-code (your Claude Code login, no API key) | claude (API key, paid) | manual
 image   = "offline"     # offline | runway
 voice   = "timing"      # timing (CI tones) | sapi (free Windows voice) | elevenlabs
 motion  = "none"        # none | runway
-claude_model = "claude-opus-5-5"
+claude_model = "claude-opus-5-5"   # the Claude model ID; change it to move to another model
+# claude_cli = ""                  # path to the claude program; empty = find it automatically
 runway_image_model = "gen4_image"
 runway_video_model = "gen4_turbo"
 # elevenlabs_voice_id = "your-project-voice-id"

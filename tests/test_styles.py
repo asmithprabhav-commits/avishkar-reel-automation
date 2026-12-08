@@ -99,10 +99,10 @@ def _call(port, method, path, body=None):
 
 
 def test_ui_lists_styles_and_rejects_unknown_ones(server):
-    status, styles = _call(server, "GET", "/api/styles")
+    status, styles = _call(server, "GET", "/api/v1/styles")
     assert status == 200 and [s["slug"] for s in styles] == list(STYLES)
     assert all(s["name"] and s["group"] and s["looks_like"] and s["suits"] for s in styles)
-    status, err = _call(server, "POST", "/api/generate", {"text": "A new inquiry arrives.", "style": "nope"})
+    status, err = _call(server, "POST", "/api/v1/jobs", {"text": "A new inquiry arrives.", "style": "nope", "voice": "none"})
     assert status == 400 and "Unknown style" in err["error"]
 
 

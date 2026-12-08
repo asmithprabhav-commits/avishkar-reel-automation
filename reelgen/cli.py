@@ -309,12 +309,12 @@ def cmd_spend(pipe, a) -> int:
 
 
 def build_parser() -> argparse.ArgumentParser:
-    p = argparse.ArgumentParser(prog="python -m reelgen", description="Avishkar content-to-reel generator")
+    p = argparse.ArgumentParser(prog="python -m reelgen", description="Avishkar Video Generator")
     p.add_argument("--store", help="SQLite job store path (default: %%LOCALAPPDATA%%\\reelgen\\reelgen.db or $REELGEN_STORE)")
     p.add_argument("--config", help="reelgen.toml path (default: ./reelgen.toml)")
     sub = p.add_subparsers(dest="cmd", required=True)
 
-    sv = sub.add_parser("serve", help="local web UI on http://127.0.0.1:PORT (free previews only)")
+    sv = sub.add_parser("serve", help="the Avishkar Video Generator website on http://127.0.0.1:PORT (this computer only)")
     sv.add_argument("--port", type=int, default=8765)
     sv.add_argument("--runs", default="runs/web", help="folder for jobs created from the UI")
 

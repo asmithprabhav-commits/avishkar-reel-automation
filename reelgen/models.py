@@ -253,3 +253,4 @@ class Manifest(Strict):
     spend_cents: dict[str, int]
     created_at: str
     style: str = "avishkar"  # art style slug (reelgen.styles)
+    engine: str = "quick"  # quick (offline art) | studio (animated by Claude in code)

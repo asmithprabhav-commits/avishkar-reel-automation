@@ -1,10 +1,12 @@
-# Avishkar reel generator (`reelgen`)
+# Avishkar Video Generator (`reelgen`)
 
 Paste the words for a reel (or point at a UTF-8 `.txt`/`.md` file) and get a vertical 1080×1920 MP4 with burned-in captions, a matching SRT, and a manifest. The content decides the story: the characters, props, settings, number of scenes and length all come from what you submit. Design: [docs/Avishkar_Reel_Automation_HLD.md](docs/Avishkar_Reel_Automation_HLD.md).
 
 * **Script mode (default):** your exact words and order are kept, including names, figures and any CTA. No intro or outro is added.
 * **Notes mode:** the tool drafts narration from your bullet points, shows which point each line came from, and waits for you to edit or accept it.
-* **Preview (free):** offline procedural art plus timing audio (soft tones, not speech) or the free Windows voice. Every preview is labelled in the picture and in its manifest.
+* **Website:** `python -m reelgen serve` opens the Avishkar Video Generator website (Studio, Generated videos, Styles, Settings) with a backend job queue. See [The website](#the-website).
+* **Claude without API keys:** the generator reaches Claude through your Claude Code login (`claude -p`), so planning, drafting and Claude Studio make no per-call API charges. The model ID is one setting. See [Claude connection and costs](#claude-connection-and-costs).
+* **Preview (free):** offline procedural art plus timing audio (soft tones, not speech), the free Windows voice or the local Kokoro voice. Every preview is labelled in the picture and in its manifest.
 * **Live (paid):** Claude plans the scenes, Runway generates the art and motion, and ElevenLabs reads the narration. Live renders only run within a spend cap you authorise.
 * **Styles:** render in the Avishkar mascot style or one of 17 animation styles from [toonshorts](https://github.com/sannatkrdev-art/toonshorts-skill): pop art, pencil, clay, paper cutout, watercolour, lo-fi anime, X-ray and more. See [Art styles](#art-styles).
 
@@ -24,19 +26,36 @@ python -m reelgen doctor
 
 Exact versions of every package, including transitive ones, are listed in `requirements.lock`. The job store defaults to `%LOCALAPPDATA%\reelgen\reelgen.db`, which is on a local disk. Do not move it into OneDrive. You can override the location with `--store` or `REELGEN_STORE`.
 
-## Local web UI
+## The website
 
 ```powershell
 python -m reelgen serve            # open http://127.0.0.1:8765 (this computer only; Ctrl+C to stop)
 ```
 
-**Avishkar Reel Studio** walks through three steps:
+**Avishkar Video Generator** is a local website with a backend. Its look follows avishkar.app (fonts bundled, nothing loaded from the internet).
 
-1. **Write.** Paste text, drop a `.txt` or `.md` file onto the box, or click one of the sample Avishkar scripts. As you type, it shows the word count, an estimated length and the number of scenes.
-2. **Choose.** Pick *Exact script* or *From notes*, one of seven local voices (or none), an optional length in seconds, and a **Style** from the drop-down menu. Under the menu it says what the style looks like and what it suits.
-3. **Generate.** The reel plays in a phone-shaped preview, with Download MP4 and Captions (SRT) buttons, a table showing which part of your text each spoken line came from, and buttons to accept the draft and approve the reel.
+| Page | What it does |
+| --- | --- |
+| **Home** | What the generator does, the two engines and the 18 styles. |
+| **Studio** | Write or drop in a script (or bullet notes), pick a **Style** from the drop-down (with a preview picture), a voice, a mode and an optional length, then choose the engine, the **Claude model** and the **effort**, and press **Generate**. Progress is live; the reel plays in a phone frame with Download MP4, Captions (SRT), Accept draft and Approve video. |
+| **Generated videos** | Every finished video as a playable preview with its description and a **Save to Google Drive** button. Nothing is copied anywhere until you press it. Set the Drive for desktop folder in Settings. |
+| **Styles** | All 18 styles with what each looks like and suits. **Use this style** opens the Studio with it selected. |
+| **Settings** | The Claude connection (Claude Code login or off), the **Claude model ID**, a **Test connection** button, the Claude Studio engine checklist with an **Install** button, and Studio defaults. |
 
-If the player's speaker icon is grey, open the page in Edge or Chrome. VS Code's built-in browser can't play the AAC audio. The UI only makes free previews; live (paid) renders stay on the command line with `--cap-cents`. Jobs created from the UI go in `runs\web\`.
+Two engines:
+
+* **Quick preview** (about a minute): Claude plans the scenes (characters, props, settings) and the generator draws and animates them on this computer in the chosen style. If Claude is unavailable it plans offline and says so in the reviewer notes.
+* **Claude Studio** (10 to 30 minutes): Claude Code writes the whole animation in code in the real style (from the toonshorts kit), timed to your voice-over. The generator then renders it with Chrome or Edge and adds the voice and captions. It needs Node.js 18+, Chrome or Edge, FFmpeg, and the animation packages; Settings shows what is missing and installs the packages. Each job's Claude workspace is kept in `<job>\studio\` for review.
+
+The backend renders one video at a time in a queue, so you can start several and leave the page. The website talks to it through a local REST API under `/api/v1` (jobs, settings, styles, engine status). Jobs created from the website go in `runs\web\`; settings are saved beside the job store (`settings.json`). If the player's speaker icon is grey, open the page in Edge or Chrome. The website never makes paid API calls: live (paid) renders stay on the command line with `--cap-cents`.
+
+## Claude connection and costs
+
+The generator runs Claude Code in print mode (`claude -p`) with the account Claude Code is logged in to. It finds the `claude` program on PATH, in the native installer's folder, in npm, or inside the VS Code / Cursor extension; you can also set its path in Settings.
+
+* **Changing the model:** type a new model ID in **Settings → Claude model ID** (for example `claude-sonnet-5-5`) and press Save, or set `claude_model` in `reelgen.toml` for the command line. The next video uses it. **Test connection** sends a one-word request to prove the login and the model work.
+* **Costs:** with Claude Code logged in to a Claude subscription, there are no per-call charges: planning and drafting use a little of the plan's usage, and one Claude Studio video uses a noticeable share (a whole Claude Code session; more with Opus). If Claude Code is logged in with an API key or a Console account instead, those calls are billed per token. Quick previews with Claude turned off cost nothing and need no internet.
+* **Command line:** `planner = "claude-code"` in `reelgen.toml` makes CLI previews and renders plan with the same login. `planner = "claude"` keeps the paid API path (`ANTHROPIC_API_KEY`, within `--cap-cents`).
 
 ## Local voice (free, offline, commercial use allowed)
 
@@ -77,7 +96,7 @@ Outputs go to `<out>\preview\` (or `<out>\live\`): `reel.mp4`, `reel.srt`, `mani
 
 ## Art styles
 
-Each job has one style. You choose it with the **Style** menu in Reel Studio or `--style SLUG` on `generate`. `python -m reelgen styles` lists them all. The style is saved with the job, recorded in `manifest.json`, and shown on the preview label.
+Each job has one style. You choose it with the **Style** menu in the website's Studio or `--style SLUG` on `generate`. `python -m reelgen styles` lists them all. The style is saved with the job, recorded in `manifest.json`, and shown on the preview label.
 
 | Group | Styles (slug) |
 | --- | --- |
@@ -89,6 +108,7 @@ Each job has one style. You choose it with the **Style** menu in Reel Studio or 
 
 * **Previews** draw a free, offline version of the style's signature with Pillow (`reelgen/looks.py`): halftone and thick outlines for pop art, graphite hatching for pencil, studs for toy bricks, and so on. The characters still blink and talk. These are quick approximations, not the hand-built films.
 * **Live renders** send the style's art direction (`reelgen/styles.py`) to the Claude planner and the Runway image model in place of `[style] art_direction`.
+* **Claude Studio** (website) builds the real style in code with Claude Code: see [The website](#the-website).
 * **Hand-built films:** the full [toonshorts](https://github.com/sannatkrdev-art/toonshorts-skill) Claude Code skill is vendored in `.claude/skills/toonshorts/`. In Claude Code, in this repo, ask for example *"Animate this in the paper cutout style: ..."*. It writes a film in code and renders it with Node 18+, headless Chrome and ffmpeg (run `.claude/skills/toonshorts/scripts/setup.sh` in Git Bash first). Provenance and update steps: `.claude/skills/toonshorts/VENDORED.md`.
 
 ## From preview to a live render of the same revision

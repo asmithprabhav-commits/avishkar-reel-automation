@@ -6,7 +6,9 @@ import base64
 import io
 import json
 import shutil
+import threading
 import time
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from functools import partial
 from pathlib import Path
@@ -18,6 +20,7 @@ from pydantic import BaseModel, field_validator
 from . import art, compose
 from .artifacts import ArtifactStore, atomic_copy, atomic_write_json, atomic_write_text, sha256_file
 from .budget import Ledger
+from .claude_link import ClaudeCodeProvider
 from .config import Config
 from .errors import (
     ApprovalError,
@@ -85,6 +88,11 @@ class JobOptions(BaseModel):
     bed_license: str | None = None
     plan_file_digest: str | None = None
     style: str = DEFAULT_STYLE  # art style slug (reelgen.styles): preview look + live art direction
+    # quick: offline art drawn in seconds; studio: Claude writes the animation in code (Claude Code login, minutes)
+    engine: Literal["quick", "studio"] = "quick"
+    voice: str | None = None  # website jobs: the local voice picked in the Studio form (re-renders keep it)
+    model: str | None = None  # website jobs: the Claude model ID and effort picked for this video
+    effort: str | None = None
 
     @field_validator("style")
     @classmethod
@@ -142,6 +150,9 @@ class Pipeline:
         self.store, self.cfg, self.sleep = store, cfg, sleep
         self.arts = ArtifactStore(store)
         self._override_providers = providers
+        self.progress: Callable[[str, float | None], None] = lambda stage, frac=None: None  # set by the web job queue
+        self.cancel: threading.Event | None = None
+        self.notes: list[str] = []
 
     # ================================================================== providers
     def providers(self, live: bool) -> ProviderSet:
@@ -152,15 +163,21 @@ class Pipeline:
             voice = p.voice if p.voice in ("sapi", "kokoro") else "timing"
             vlabel = {"sapi": "Windows SAPI (offline)", "kokoro": f"Kokoro {p.kokoro_voice} (local, offline)"}.get(
                 voice, "timing audio (NOT speech)")
-            return ProviderSet(planner="offline", voice=voice, labels={
+            ps = ProviderSet(planner="offline", voice=voice, labels={
                 "planner": OfflinePlanner.name, "image": "procedural (offline)",
                 "voice": vlabel, "motion": "puppet animation: bob, blink, mouth flaps on words (offline)"})
+            if p.planner == "claude-code":  # free: the Claude Code login, no API key
+                ps.planner, ps.planner_provider = "claude", ClaudeCodeProvider(self.cfg)
+                ps.labels["planner"] = ps.planner_provider.name
+            return ps
         from .providers.live import ClaudeProvider, ElevenLabsVoice, RunwayImage, RunwayVideo
 
         ps = ProviderSet(planner=p.planner)
         if p.planner == "claude":
             ps.planner_provider = ClaudeProvider(self.cfg)
             ps.untested.append("Claude planner (live call not run in this handoff)")
+        elif p.planner == "claude-code":
+            ps.planner, ps.planner_provider = "claude", ClaudeCodeProvider(self.cfg)
         ps.image = RunwayImage(self.cfg) if p.image == "runway" else None
         if p.image == "runway":
             ps.untested.append("Runway text_to_image (live call not run)")
@@ -216,7 +233,16 @@ class Pipeline:
             lines = script_lines(source)
             check_revision(source, lines)  # proves segmentation preserved every word
             return lines, "accepted", []
-        if live_draft and self.cfg.providers.planner == "claude":
+        if live_draft and self.cfg.providers.planner == "claude-code":
+            req = claude_request("draft", self.cfg.providers.claude_model, self.cfg.style.art_direction, notes_payload(source))
+            try:
+                digest = self._free_call(self.arts.key("draft", req), ClaudeCodeProvider(self.cfg), req, "draft")
+                lines = parse_draft_json(self.arts.require(digest).read_bytes(), source)
+            except ReelgenError as exc:  # Claude unavailable: draft offline, say so
+                self.store.db.execute("DELETE FROM cache WHERE key=?", (self.arts.key("draft", req),))
+                lines = offline_draft(source)
+                return lines, "draft", [f"Claude could not draft this ({exc}); this draft was made offline."] + self._issues(source, lines)
+        elif live_draft and self.cfg.providers.planner == "claude":
             ps = self.providers(live=True)
             req = claude_request("draft", self.cfg.providers.claude_model, self.cfg.style.art_direction, notes_payload(source))
             digest, _ = self.runner(job, ps).run(stage="draft", scope="draft", key=self.arts.key("draft", req),
@@ -488,8 +514,11 @@ class Pipeline:
             self.store.db.execute("UPDATE jobs SET state='rendering' WHERE id=?", (job["id"],))
         runner = self.runner(job, ps)
         src, opts = self.source(job), self.options(job)
+        self.notes = []
         try:
+            self.progress("Planning the scenes" + (" with Claude" if ps.planner == "claude" else ""), 0.04)
             plan = self._plan(job, rev, ps, runner)
+            self.progress("Recording the voice", 0.15)
             narr = self._narration(job, rev, ps, runner)
             style = CaptionStyle(**self.store.overrides(job["id"], "caption_style").get("style", {}))
             end_text = self.cfg.style.brand_name if (opts.layout == "fixture-30" or opts.end_card) else None
@@ -497,6 +526,12 @@ class Pipeline:
                 plan = apply_end_card(plan)
             tl = build_timeline(plan, rev.lines, narr, style, opts.target_seconds, end_text,
                                 self.store.overrides(job["id"], "caption"))
+            if opts.engine == "studio" and not live:
+                from .studio import make_film
+
+                film = make_film(self, job, rev, plan, narr, tl)
+                return self._compose(job, rev, src, plan, narr, tl, {}, {}, style, ps, live, est, film=film)
+            self.progress("Drawing the art", 0.25)
             keyframes = self._keyframes(job, plan, ps, runner)
             clips = self._motion(job, plan, tl, keyframes, ps, runner)
             return self._compose(job, rev, src, plan, narr, tl, keyframes, clips, style, ps, live, est)
@@ -526,6 +561,18 @@ class Pipeline:
         opts = self.options(job)
         if opts.plan_file_digest:
             plan = load_manual_plan(self.arts.require(opts.plan_file_digest), rev.lines)
+        elif ps.planner == "claude" and not getattr(ps.planner_provider, "paid", True):
+            req = self._plan_request(job, rev)
+            key = self.arts.key("plan", req)
+            try:
+                plan = parse_plan_json(self.arts.require(self._free_call(key, ps.planner_provider, req, "plan")).read_bytes(),
+                                       rev.lines, ps.labels.get("planner", "claude-code"))
+            except ReelgenError as exc:  # Claude unavailable or off-contract: keep going offline, and say so
+                self.store.db.execute("DELETE FROM cache WHERE key=?", (key,))
+                self.store.event(job["id"], "planner_fallback", {"error": str(exc)[:300]})
+                self.notes.append(f"Claude could not plan the scenes ({exc}); they were planned offline.")
+                ps.labels["planner"] = OfflinePlanner.name + " (Claude unavailable)"
+                plan = OfflinePlanner().plan(self.source(job), rev.lines, self.art_direction(job))
         elif ps.planner == "claude":
             req = self._plan_request(job, rev)
             key = self.arts.key("plan", req)
@@ -547,6 +594,18 @@ class Pipeline:
             "ON CONFLICT(job_id, revision) DO UPDATE SET plan_json=excluded.plan_json, digest=excluded.digest",
             (job["id"], rev.revision, plan.model_dump_json(), plan.digest, now_iso()))
         return plan
+
+    def _free_call(self, key: str, provider, request: dict, kind: str) -> str:
+        """A call that costs nothing per request (Claude Code login): cache it, but skip the paid-call ledger."""
+        if getattr(provider, "effort", ""):
+            key = self.arts.key(kind, {"call": key, "effort": provider.effort})
+        hit = self.arts.cache_get(key)
+        if hit:
+            return hit[0]
+        sub = provider.submit(request)
+        d = self.arts.put_bytes(sub.result.data, sub.result.suffix, kind)
+        self.arts.cache_put(key, d, kind, {"via": provider.name})
+        return d
 
     # ---------------------------------------------------------------- narration
     def _voice_key(self, text: str, ps: ProviderSet) -> str:
@@ -749,7 +808,7 @@ class Pipeline:
 
     # ---------------------------------------------------------------- compose
     def _compose(self, job, rev, src, plan, narr, tl: Timeline, keyframes, clips, style, ps: ProviderSet, live: bool,
-                 est: CostEstimate) -> RenderOutcome:
+                 est: CostEstimate, film: str | None = None) -> RenderOutcome:
         opts = self.options(job)
         kind = "fixture-demo" if opts.kind == "fixture-demo" else ("live" if live else "preview")
         out_dir = Path(job["out_dir"]) / ("live" if live else "preview")
@@ -759,7 +818,11 @@ class Pipeline:
         work.mkdir(parents=True, exist_ok=True)
         by_scene = {s.id: s for s in plan.scenes}
         seg_paths: list[Path] = []
-        for i, shot in enumerate(tl.shots):
+        if film is not None:  # Claude Studio: one film for the whole reel
+            seg_paths.append(self._cached_segment({"v": 1, "film": film, "d": tl.duration},
+                                                  partial(compose.clip_segment, self.arts.require(film), tl.duration)))
+        for i, shot in enumerate([] if film is not None else tl.shots):
+            self.progress("Animating", 0.3 + 0.55 * i / max(1, len(tl.shots)))
             sc = by_scene[shot.scene_id]
             if sc.kind == "montage":
                 imgs = [self.arts.require(keyframes[s.id][0]) for s in plan.scenes if s.kind == "story"]
@@ -788,6 +851,7 @@ class Pipeline:
                 seg_paths.append(self._cached_segment(deps, partial(_still, self.arts.require(kd), shot.duration, i)))
             if sc.id in keyframes:
                 shot.keyframe_digest = keyframes[sc.id][0]
+        self.progress("Adding the voice and captions", 0.9)
         concat = work / "video.mp4"
         compose.concat_segments(seg_paths, concat, work)
         narr_wav = work / "narration.wav"
@@ -795,7 +859,8 @@ class Pipeline:
                                    tl.duration, narr_wav)
         label = None
         if not live:
-            label = "PREVIEW · offline art + " + {"timing": "timing audio (not speech)", "kokoro": "local voice"}.get(ps.voice, "offline voice")
+            art_by = f"animated by Claude ({self.cfg.providers.claude_model})" if film is not None else "offline art"
+            label = f"PREVIEW · {art_by} + " + {"timing": "timing audio (not speech)", "kokoro": "local voice"}.get(ps.voice, "offline voice")
             if rev.status == "draft":
                 label += f" · DRAFT r{rev.revision}"
             if opts.style != DEFAULT_STYLE:
@@ -829,6 +894,7 @@ class Pipeline:
         if any(n.source == "timing_audio" for n in narr.values()):
             untested.append("Narration is timing audio (tones), not speech: voice quality and lip sync not assessed.")
         untested.append("Creative quality (mascot stability, hand/tool contact, readability on a phone) needs human review.")
+        untested += self.notes
         manifest = Manifest(
             kind=kind,
             label=label or "LIVE RENDER",
@@ -837,6 +903,7 @@ class Pipeline:
             characters=plan.characters, narration=list(narr.values()), timeline=tl, providers=ps.labels,
             untested=untested, caption_style=style, duration_seconds=tl.duration, video_file=video.name, srt_file=srt.name,
             style=opts.style,
+            engine="studio" if film is not None else "quick",
             render_digest=digest,
             spend_cents={"estimated_this_render": est.total_cents, "reserved": spend.reserved_cents,
                          "held_ambiguous": spend.held_cents, "settled": spend.settled_cents},

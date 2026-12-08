@@ -51,6 +51,17 @@ def run_doctor(cfg: Config, store_path: Path | None = None) -> tuple[bool, list[
             needs["planner"].append("pip install -r requirements-live.txt")
         if not (secret("ANTHROPIC_API_KEY") or ant_profile):
             needs["planner"].append("ANTHROPIC_API_KEY in .env (or `ant auth login`)")
+    from .claude_link import find_cli
+
+    cli = find_cli(p.claude_cli or None)
+    add(True if cli else None, "Claude Code (website + claude-code planner)",
+        f"{cli} · model {p.claude_model}" if cli else "not found: install Claude Code and log in (no API key needed)")
+    if p.planner == "claude-code" and not cli:
+        needs["planner"].append("Claude Code installed and logged in")
+    from .studio import engine_status
+
+    eng = engine_status()
+    add(True if eng["ready"] else None, "Claude Studio engine", "ready" if eng["ready"] else "needs " + "; ".join(eng["missing"]))
     for stage, chosen in (("image", p.image), ("motion", p.motion)):
         if chosen == "runway" and not secret("RUNWAYML_API_SECRET"):
             needs[stage].append("RUNWAYML_API_SECRET in .env")
@@ -63,7 +74,7 @@ def run_doctor(cfg: Config, store_path: Path | None = None) -> tuple[bool, list[
             needs["voice"].append("prices.elevenlabs_cents_per_1k_chars in reelgen.toml")
     chosen_names = {"planner": p.planner, "image": p.image, "voice": p.voice, "motion": p.motion}
     for stage, name in chosen_names.items():
-        if name in ("offline", "timing", "sapi", "none", "manual"):
+        if name in ("offline", "timing", "sapi", "none", "manual") or (name == "claude-code" and not needs[stage]):
             add(True, f"live {stage} adapter", f"{name}: offline/free")
         elif needs[stage]:
             add(False, f"live {stage} adapter", f"{name}: UNCONFIGURED - needs " + "; ".join(needs[stage]))

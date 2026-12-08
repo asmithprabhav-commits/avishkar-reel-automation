@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#f4f4f4">
+<meta name="description" content="Avishkar Video Generator turns your words into vertical reels with voice-over and captions, in 18 styles.">
+<title>Avishkar Video Generator</title>
+<link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/assets/app.css">
+<script src="/assets/app.js" defer></script>
+</head>
+<body>
+<div class="navwrap">
+  <nav class="nav" id="nav">
+    <a class="brand" href="#/" aria-label="Avishkar Video Generator, home">
+      <span class="mark">a</span><span class="word">avishkar</span><span class="tag">video generator</span>
+    </a>
+    <div class="links">
+      <a href="#/studio" data-nav="studio">Studio</a>
+      <a href="#/videos" data-nav="videos">Generated videos</a>
+      <a href="#/styles" data-nav="styles">Styles</a>
+      <a href="#/settings" data-nav="settings">Settings</a>
+    </div>
+    <span class="navstatus" id="navstatus"><span class="dot"></span>Checking Claude…</span>
+    <a class="btn btn-lime" href="#/studio">Create a video</a>
+    <button class="menu" id="menu" aria-label="Menu">Menu</button>
+  </nav>
+</div>
+
+<main id="view" tabindex="-1"></main>
+
+<footer class="footer">
+  <div class="wrap">
+    <div class="footer-grid">
+      <div>
+        <a class="brand" href="#/"><span class="mark">a</span><span class="word">avishkar</span></a>
+        <p>Video generator for medspas and clinics. Your words in, a vertical reel with voice-over and captions out. It runs on this computer.</p>
+      </div>
+      <div><h4>Make</h4><a href="#/studio">Studio</a><a href="#/videos">Generated videos</a><a href="#/styles">Styles</a></div>
+      <div><h4>Set up</h4><a href="#/settings">Claude connection</a><a href="#/settings">Claude Studio engine</a></div>
+      <div><h4>Avishkar</h4><a href="https://avishkar.app" target="_blank" rel="noopener noreferrer">avishkar.app</a><a href="https://avishkar.app" target="_blank" rel="noopener noreferrer">Book a demo</a></div>
+    </div>
+    <div class="legal"><span>© 2026 Avishkar AI</span><span id="footver">Avishkar Video Generator</span></div>
+  </div>
+</footer>
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+</body>
+</html>
